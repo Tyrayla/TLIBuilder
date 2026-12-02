@@ -51,6 +51,41 @@ def normalize_fractions(text: str) -> str:
     return _FRACTION_RE.sub(_sub, text)
 
 
+# Base cast speed units. tlidb printed it as seconds per cast through SS13 ("0.65 s") and as casts per second,
+# rounded to 2 decimals and with no unit, from SS14 ("1.54"). The catalog and every engine reader
+# (skill_resolver._parse_cast_time and friends) use seconds per cast, so a bare per-second value is turned back
+# into seconds here. A rounded rate only pins the time to a small window, so the simplest decimal inside that
+# window is chosen: "1.54" -> 0.65 s and "3" -> 0.333 s, the values SS13 printed for the same skills.
+_CAST_SECONDS_RE = _re.compile(r"^\s*\d+(?:\.\d+)?\s*s\s*$")
+_CAST_RATE_RE = _re.compile(r"^\s*(\d+(?:\.(\d+))?)\s*$")
+
+
+def normalize_cast_speed(raw):
+    """Return the base cast speed as seconds per cast ("0.65 s"); a bare per-second value ("1.54") is converted.
+    None, empty and already-in-seconds values are returned unchanged; anything unrecognised is left as is."""
+    if not isinstance(raw, str) or _CAST_SECONDS_RE.match(raw):
+        return raw
+    m = _CAST_RATE_RE.match(raw)
+    if not m:
+        return raw
+    rate = float(m.group(1))
+    if rate <= 0:
+        return raw
+    half_step = 0.5 * 10 ** -max(2, len(m.group(2) or ""))
+    exact = 1.0 / rate
+    lo = 1.0 / (rate + half_step)
+    hi = 1.0 / (rate - half_step) if rate > half_step else float("inf")
+    eps = 1e-9
+    for dp in range(4):
+        step = 10 ** -dp
+        first = int(-(-(lo - eps) // step))   # ceil
+        last = int((hi + eps) // step)        # floor
+        if first <= last:
+            best = min(range(first, last + 1), key=lambda n: abs(n * step - exact))
+            return f"{round(best * step, dp):g} s"
+    return f"{round(exact, 3):g} s"
+
+
 def _normalize_deep(obj):
     """Recursively apply normalize_fractions to every string in a nested dict/list (e.g. progression values)."""
     if isinstance(obj, str):
@@ -252,7 +287,7 @@ def import_crawler_skill(data: dict, owner_id: str | None = None) -> dict:
         "max_level": variant.get("max_level"),
         "mana_cost": variant.get("mana_cost"),
         "sealed_mana": variant.get("sealed_mana"),       # reservation amount, e.g. "50%"
-        "cast_speed": variant.get("cast_speed"),
+        "cast_speed": normalize_cast_speed(variant.get("cast_speed")),
         "cooldown": cooldown,                            # e.g. "10 s"; None when the skill has no cooldown
         "charges": charges,                              # base max charges (1 if cooldown, else None)
         "duration": duration,                            # convenience scalar: the skill's own "Lasts N s", or None
