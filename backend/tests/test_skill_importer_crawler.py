@@ -1,6 +1,6 @@
 import pytest
 from engine.modifier_lines import line_texts
-from tools.skill_importer import import_crawler_skill, import_crawler_skills, merge_skills
+from tools.skill_importer import import_crawler_skill, import_crawler_skills, merge_skills, normalize_cast_speed
 
 _ACTIVE = {
     "name": "Aegis of Fire",
@@ -151,3 +151,32 @@ def test_merge_deduplicates_by_item_id():
     merged = merge_skills(old, new)
     assert len(merged) == 1
     assert merged[0]["mana_cost"] == "20"
+
+
+# ── Cast speed units ───────────────────────────────────────────────────────────
+# tlidb printed a skill's base cast speed as seconds per cast through SS13 ("0.65 s") and as casts per second
+# from SS14 ("1.54", no unit). The catalog always stores seconds per cast. Sourced pairs: Chain Lightning
+# SS13 "0.65 s" / SS14 "1.54"; Archery Bond "0.8 s" / "1.25"; Earthshatter "1.8 s" / "0.56";
+# Howling Gale "0.333 s" / "3"; Hammer of Ash "0.2 s" / "5"; Gravelshot "1.1 s" / "0.91".
+
+@pytest.mark.parametrize("raw, expected", [
+    ("1.54", "0.65 s"),
+    ("1.25", "0.8 s"),
+    ("0.56", "1.8 s"),
+    ("3", "0.333 s"),
+    ("5", "0.2 s"),
+    ("0.91", "1.1 s"),
+    ("1", "1 s"),
+])
+def test_cast_speed_per_second_converts_to_seconds_per_cast(raw, expected):
+    assert normalize_cast_speed(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["0.65 s", "1 s", "0.333 s", None, ""])
+def test_cast_speed_already_in_seconds_is_unchanged(raw):
+    assert normalize_cast_speed(raw) == raw
+
+
+def test_import_stores_ss14_cast_speed_as_seconds_per_cast():
+    ss14 = {**_ACTIVE, "variants": [{**_ACTIVE["variants"][0], "season": "SS14Season", "cast_speed": "1.54"}]}
+    assert import_crawler_skill(ss14)["cast_speed"] == "0.65 s"
