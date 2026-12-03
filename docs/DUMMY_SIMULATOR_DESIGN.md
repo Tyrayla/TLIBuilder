@@ -41,29 +41,36 @@ Agreement with engine mean DPS validates arithmetic, not the game's variance.
 
 ## Version 1 scope
 
-Start with one selected player skill and fixed build conditions. The first
-supported plan has an ordinary attack or cast cadence and auditable hit forms.
-All runs begin with the selected conditions already active. This is a sustained
-damage experiment, not a simulation of arriving from town.
+Version 1 includes every delivery represented by the averaged engine, for both
+player skills and minion or Spirit Magus rotations. This includes Tangle, Spell
+Burst, Multistrike, channeled cycles, fractional projectile counts, and other
+modeled delivery factors. Each mechanic needs an adapter that turns its engine
+result into timed events and damage packets. A descriptor without enough timing
+information is an engine export gap to close before that mechanic qualifies.
+The scope does not permit returning a partial result while an included
+contribution lacks an adapter.
+
+All runs use a 60-second span by default and begin with the selected conditions
+already active. The owner accepted this sustained-state comparison. It does not
+simulate arriving from town.
 
 The plan compiler reports whether each damage contribution is supported and
-why. A full-skill result requires every contribution to be accounted for.
-Unsupported delivery must block that result. An explicit partial experiment
-may show supported damage with a visible coverage label and its own expected
-DPS. It must never compare that subtotal to the full engine total.
+why. A result requires every contribution from the selected build to be
+accounted for. Unsupported delivery blocks the result until its adapter is
+complete. Version 1 does not offer partial totals.
 
-The contract accommodates multiple casters and minions, but their rotations
-need adapters before they qualify for full results. Tangle, Spell Burst,
-Multistrike, channeled cycles, fractional projectile counts, and uptime-weighted
-minion rotations cannot be inferred from a scalar DPS multiplier. The initial
-release may reject these plans rather than invent their event timing.
+Multiple casters, minions, and Spirit Magi need per-actor event streams. Their
+counts, rotations, and damage uptime cannot be inferred from one aggregate DPS
+multiplier. The plan compiler must reconcile all such streams to the matching
+engine total before it reports a full result.
 
-Persistent DoT can use a declared standing stream of `post_target_dps / 30`
-damage each tick while active. It has no hit, crit, or Double Damage roll.
-This is an integration convention, not a measured pulse schedule. Unsupported
-ailment application and refresh rules still block full results. True Damage
-rows require a declared relationship to their triggering hit, or remain
-unsupported. Sampling an independent flat DPS stream would invent variance.
+Represent each modeled persistent DoT as its own standing stream of
+`post_target_dps / 30` damage per active tick. It has no hit, crit, or Double
+Damage roll. This is an integration convention, not a measured pulse schedule.
+Model ailments and True Damage with their engine-defined application and trigger
+relationships. If the averaged result does not expose enough lifecycle data,
+add an adapter before the build qualifies for a full version 1 result. Sampling
+an unrelated flat DPS stream would invent variance.
 
 ## Engine-owned simulation plan
 
@@ -176,9 +183,10 @@ expected value rather than multiplying successful tiers together.
 
 The default assumption is independent packet rolls and independent final-type
 range rolls, with one crit and tier outcome shared across a packet's types.
-Known shared conversion rolls must override that assumption. If the export
-cannot describe them, disclose the variance assumption or reject that plan.
-The simulator must not label an inferred correlation as verified.
+The owner accepts showing the spread under this assumption when the result
+labels it clearly. Known shared conversion rolls must override that assumption.
+Other inferred correlations remain explicitly identified as assumptions. The
+simulator must not label an inferred correlation as verified.
 
 ## Reading a run like the damage meter
 
@@ -201,21 +209,20 @@ Acceptance capture records the in-game selected span as well as its reading.
 Any later meter start or stop policy belongs in the reader, not the damage loop.
 Do not add a universal 31-tick divisor or a fitted correction for DoT residuals.
 
-The primary acceptance candidate is STDSUP-01's Chain Lightning L16 with
-Control Spell L16, no gear or talents, against the Level 85 dummy. The recorded
-meter value is 261 DPS and the historical engine value is 258.9 DPS. Preserve
-that season's support values and fixed condition setup in a fixture after
-checking the canonical source. Auto-applied Numbed must match that setup.
+STDSUP-01's Chain Lightning L16 with Control Spell L16 remains an acceptance
+candidate. The recorded meter value is 261 DPS and the historical engine value
+is 258.9 DPS. The owner has left this acceptance choice open pending more
+information. Do not treat the candidate or either proposed tolerance as an
+approved gate.
 
-For this historical fixture, propose a batch mean within 2% of the fixture's
-engine expectation and within 5% of 261. These are different checks. The first
-tests simulation arithmetic, and the second retains the sweep's recorded
-measurement tolerance. Use a larger deterministic seed set if 200 runs do not
-give enough precision. Do not tune damage to pass the measurement tolerance.
-If the historical setup cannot be reconstructed, mark this acceptance pending
-and collect a new isolated parse. A current-season build is not a substitute
-for the historical fixture. This case does not validate crit variance because
-Control Spell suppresses crit in the recorded setup.
+Before choosing the acceptance check, provide the owner with the historical
+fixture inputs and data revision, the measured span and sample duration, the
+engine expectation for that exact fixture, and the simulation mean and spread
+across the proposed 200 runs. Explain that Control Spell suppresses crit, so
+this case cannot validate crit spread. Include at least one crit-enabled
+candidate if the acceptance goal includes stochastic variance. Keep arithmetic
+reconciliation against engine expectation as a separate engineering check.
+Do not tune damage to match a meter reading.
 
 ## Runtime, batches, and caching
 
@@ -378,46 +385,52 @@ Implementation needs the following behavioral checks.
   calculating its finite-span expected damage. Its difference from the engine's
   continuous-rate DPS is less than one action's expected damage per duration.
   This boundary effect must not be disguised as RNG error.
-- Reconstruct the STDSUP-01 acceptance fixture and compare its selected-span
-  result with the recorded 261 DPS measurement. Add a crit-enabled measurement
-  before treating the displayed spread as verified against the game.
+- Evaluate the STDSUP-01 acceptance candidate after its exact inputs and run
+  distribution are available. Add a crit-enabled measurement before treating
+  the displayed spread as verified against the game.
 - For v2, test literal application and expiry ticks, stack caps, refresh rules,
   derived conditions, and direct-compute agreement for every state transition.
 - Benchmark the workload estimates on desktop and web. Run the app-harness
   journeys for request parity, progress, stale results, cancellation, and charts
   before claiming player-visible behavior works.
 
-## Phases and owner decisions
+## Phases, settled decisions, and open acceptance
 
 Sizes below are engineering estimates for one worker, including tests and
-review. Verification captures and unknown mechanic rules can extend them.
+review. The sequential v1 estimate is about 7 to 13 weeks. Verification captures
+and missing timing rules can extend it.
 
 | Phase | Estimate | Completion condition |
 |---|---|---|
-| v1a, export and reconcile | 3 to 5 days | Optional player plan, explicit coverage, fixed-condition Chain Lightning acceptance fixture, unchanged averaged results. |
-| v1b, seeded loop and reader | 3 to 5 days | Deterministic batches, range and crit rolls, all modeled damage tiers, span reader, desktop and Pyodide parity, measured performance. |
-| v1c, charts and release checks | 2 to 4 days | Histogram, mean and spread, time chart, progress, cancellation, acceptance evidence, and clear unsupported cases. |
-| v2, timed conditions | 5 to 10 days for the first verified family | Temporal descriptors, exact-state plans, uptime table, selected-run timeline. Each additional lifecycle needs its own evidence and adapter. |
+| v1a, event contracts and delivery audit | 1 to 2 weeks | Inventory every averaged DPS contribution, define event descriptors, and identify missing timing or correlation data for player, minion, and Spirit Magus paths. |
+| v1b, player delivery adapters | 2 to 4 weeks | Reconcile ordinary hits, Tangle, Spell Burst, Multistrike, channeled cycles, fractional projectiles, and other player delivery to engine totals. |
+| v1c, minion and Spirit Magus adapters | 2 to 3 weeks | Reconcile actor counts, ability rotations, uptime, merged and unmerged Magi, and per-ability events to engine totals. |
+| v1d, seeded loop and span reader | 1 to 2 weeks | Deterministic event simulation, range and crit rolls, damage tiers, 60-second span reading, desktop and Pyodide parity. |
+| v1e, charts and release checks | 1 to 2 weeks | Histogram, mean and labelled spread, time chart, progress, cancellation, performance limits, and acceptance selected by the owner after reviewing the requested information. |
+| v2, timed conditions | 1 to 3 weeks for the first verified family | Temporal descriptors, exact-state plans, uptime table, selected-run timeline. Estimate each additional lifecycle after its trigger and stack rules are audited. |
 | v3, optional research | 2 to 3 days to scope, then estimate | Owner decides whether cold start, damage cap, and chance-dependent states justify the next implementation. |
 
 The largest risk is loss of timing and correlation in averaged delivery. The
 export must prove that a plan reconstructs each contribution before simulation
-can claim full coverage. Engine agreement alone cannot validate spread.
-Pyodide cost grows with packets and random draws, and state combinations can
-grow faster than the event loop. Bounded batches, measured limits, and explicit
-coverage are required parts of v1.
+can claim full coverage. Requiring every delivery adapter in v1 makes the
+adapter and audit work a substantial part of the schedule. Engine agreement
+alone cannot validate spread. Pyodide cost grows with packets and random draws,
+and state combinations can grow faster than the event loop. Bounded batches,
+measured limits, and explicit coverage are required parts of v1.
 
-The owner decisions before implementation are as follows.
+The owner has settled the following design choices.
 
-- Accept a first release limited to audited player delivery, with advanced
-  rotations and minions added as adapters, or name one advanced build required
-  for v1 so its adapter can be estimated.
-- Accept the fixed 60-second span and sustained initial conditions as the
-  default comparison. Exact Recount start and stop rules need a new capture.
-- Choose whether unverified independent-roll assumptions may display a labeled
-  spread, or whether variance must wait for correlation measurements.
-- Confirm the historical STDSUP-01 acceptance reconstruction and proposed
-  tolerances. Collect a new parse if its inputs cannot be recovered.
+- V1 delivery coverage is decided. It includes player delivery, Tangle, Spell
+  Burst, Multistrike, channeled cycles, fractional projectile counts, and
+  minion and Spirit Magus rotations.
+- The default comparison is a 60-second span with sustained initial conditions.
+  Exact Recount start and stop rules remain measurement details for the reader.
+- The owner accepts a spread labelled with the independent-roll assumption.
+- The STDSUP-01 acceptance check remains open. The needed information is the
+  historical inputs and data revision, sample span, exact engine expectation,
+  and simulated distribution described above. The Control Spell case does not
+  test crit spread. Include a crit-enabled candidate if spread validation is
+  part of the chosen gate.
 - Decide on v3 after v1 measurements. A damage cap needs sourced per-hit scope
   and ordering. Cold start needs an action policy, initial resources, and buff
   initialization. Neither can be supplied by interpolation alone.
