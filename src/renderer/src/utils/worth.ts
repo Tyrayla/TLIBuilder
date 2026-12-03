@@ -118,8 +118,10 @@ export interface WorthRow {
 function upgradeStatus(result: StatSheetResponse, line: string): string {
   const resolved = result.custom_mod_statuses?.filter(status => status.text === line).at(-1)?.resolved
   if (resolved === false) return 'Unrecognized by engine'
+  const isLastMatchingSource = (sources: StatSheetResponse['stats'][string]['sources']) =>
+    sources.filter(source => source.text === line).at(-1)?.source_type === 'custom'
   const keys = Object.entries(result.stats).filter(([, entry]) =>
-    [...entry.sources, ...(entry.slot_sources ?? [])].some(source => source.source_type === 'custom' && source.text === line),
+    isLastMatchingSource(entry.sources) || isLastMatchingSource(entry.slot_sources ?? []),
   ).map(([key]) => key)
   if (keys.some(key => result.consumed_stats?.includes(key))) return 'Read by engine'
   if (!keys.length || !result.consumable_universe?.length) return 'Read status unavailable'
@@ -157,6 +159,7 @@ export function deriveWorthRows(baseline: number, variants: WorthVariant[], resu
 }
 
 export function formatWorthNumber(value: number): string {
+  if (Math.abs(value) > 0 && Math.abs(value) < 0.01) return `${value < 0 ? '-' : ''}<0.01`
   if (Math.abs(value) < 10) {
     return value.toLocaleString(undefined, { minimumFractionDigits: value === 0 ? 0 : 1, maximumFractionDigits: 2 })
   }
@@ -165,6 +168,7 @@ export function formatWorthNumber(value: number): string {
 
 export function formatWorthDelta(value: number): string {
   if (value === 0) return '0'
+  if (Math.abs(value) < 0.01) return `${value < 0 ? '-' : '+'}<0.01`
   const magnitude = formatWorthNumber(Math.abs(value))
   return value < 0 ? `-${magnitude}` : `+${magnitude}`
 }

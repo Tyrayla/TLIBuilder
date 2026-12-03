@@ -91,6 +91,16 @@ describe('worth results', () => {
       { text: '+10% additional Damage', resolved: true, stat_display: 'Damage' },
       { text: 'an unrelated later line', resolved: true, stat_display: 'Damage' },
     ]
+    results[2].stats = {
+      damage_inc: {
+        display_name: 'Damage', category: 'Damage', unit: '%', total: 20,
+        sources: [
+          { source_type: 'custom', text: '+10% additional Damage', label: 'Damage', amount: 10, points: 1 },
+          { source_type: 'gear', text: '+10% additional Damage', label: 'Damage', amount: 10, points: 1 },
+        ],
+      },
+    }
+    results[2].consumed_stats = ['damage_inc']
     results[3].custom_mod_statuses = [{ text: selected[3].upgradeLine!, resolved: false, stat_display: null }]
     // 100 / 80 = 1.25, contribution = 100 - 80 = 20, percent = 20 / 100 × 100.
     const rows = deriveWorthRows(100, selected, results, catalog)
@@ -114,6 +124,8 @@ describe('worth results', () => {
     expect(formatWorthDelta(0.9)).toBe('+0.9')
     expect(formatWorthDelta(-0.5)).toBe('-0.5')
     expect(formatWorthDelta(0.5)).toBe('+0.5')
+    expect(formatWorthDelta(-0.004)).toBe('-<0.01')
+    expect(formatWorthDelta(0.004)).toBe('+<0.01')
     expect(formatWorthNumber(0.4)).toBe('0.4')
     expect(formatWorthNumber(10.6)).toBe('11')
   })

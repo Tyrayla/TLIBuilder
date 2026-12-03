@@ -12,6 +12,14 @@ interface WorthResult {
   rows: ReturnType<typeof deriveWorthRows>
 }
 
+interface PreparedWorth {
+  version: number
+  fingerprint: string
+  flightKey: string
+  variants: ReturnType<typeof buildWorthVariants>
+  payloads: Record<string, unknown>[]
+}
+
 const cachedWorthResults = new WeakMap<object, Map<string, WorthResult>>()
 const inFlightWorthResults = new WeakMap<object, Map<string, Promise<WorthResult>>>()
 let worthQueue: Promise<void> = Promise.resolve()
@@ -22,9 +30,10 @@ function batchError(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Request failed.'
 }
 
-export async function fetchWorthResults(payloads: Record<string, unknown>[]): Promise<(StatSheetResponse | EngineStatsBatchFailure)[]> {
+export async function fetchWorthResults(payloads: Record<string, unknown>[], shouldStop?: () => boolean): Promise<(StatSheetResponse | EngineStatsBatchFailure)[]> {
   const results: (StatSheetResponse | EngineStatsBatchFailure)[] = []
   for (let start = 0; start < payloads.length; start += WORTH_BATCH_CHUNK) {
+    if (shouldStop?.()) throw new Error('This worth comparison was superseded by a newer build.')
     const chunk = payloads.slice(start, start + WORTH_BATCH_CHUNK)
     try {
       const response = await api.engineStatsBatch(chunk, true)
@@ -48,47 +57,62 @@ function cacheFor<T>(cache: WeakMap<object, Map<string, T>>, catalog: object): M
   return entries
 }
 
-function worthPayloadKey(version: number, payloads: Record<string, unknown>[]): string {
-  return `${version}:${JSON.stringify(payloads)}`
+function worthPayloadFingerprint(payloads: Record<string, unknown>[]): string {
+  const serialized = JSON.stringify(payloads)
+  let first = 0x811c9dc5
+  let second = 0x9e3779b9
+  for (let i = 0; i < serialized.length; i += 1) {
+    const code = serialized.charCodeAt(i)
+    first = Math.imul(first ^ code, 0x01000193)
+    second = Math.imul(second + code, 0x85ebca6b) ^ (second >>> 13)
+  }
+  return `${serialized.length}:${first >>> 0}:${second >>> 0}`
 }
 
-function calculateWorth(s: ReturnType<typeof useBuildStore.getState>, version: number, catalog: Record<string, SkillItem>, variants: ReturnType<typeof buildWorthVariants>, payloads: Record<string, unknown>[]): Promise<WorthResult> {
+function prepareWorth(s: ReturnType<typeof useBuildStore.getState>, version: number): PreparedWorth {
+  const variants = buildWorthVariants(s)
+  const payloads = [buildEngineStatsPayload(s), ...variants.map(variant => variant.payload)] as Record<string, unknown>[]
+  const fingerprint = worthPayloadFingerprint(payloads)
+  return { version, fingerprint, flightKey: `${version}:${fingerprint}`, variants, payloads }
+}
+
+function calculateWorth(s: ReturnType<typeof useBuildStore.getState>, prepared: PreparedWorth, catalog: Record<string, SkillItem>): Promise<WorthResult> {
   return (async () => {
-    const results = await fetchWorthResults(payloads)
-    if (results.length !== variants.length + 1) throw new Error('Incomplete worth calculation. Try again.')
+    const results = await fetchWorthResults(prepared.payloads, () => {
+      const current = useBuildStore.getState()
+      return current.buildVersion !== prepared.version || current.computedVersion !== prepared.version
+    })
+    if (results.length !== prepared.variants.length + 1) throw new Error('Incomplete worth calculation. Try again.')
     if ('error' in results[0]) throw new Error(`Current build calculation failed: ${results[0].error}`)
     const baseline = fullDpsContributors(results[0], s.skills, catalog).reduce((sum, c) => sum + c.dps, 0)
-    return { version, baseline, rows: deriveWorthRows(baseline, variants, results.slice(1), catalog) }
+    return { version: prepared.version, baseline, rows: deriveWorthRows(baseline, prepared.variants, results.slice(1), catalog) }
   })()
 }
 
-function getWorthResult(s: ReturnType<typeof useBuildStore.getState>, version: number, catalog: Record<string, SkillItem>): Promise<WorthResult> {
-  const variants = buildWorthVariants(s)
-  const payloads = [buildEngineStatsPayload(s), ...variants.map(variant => variant.payload)] as Record<string, unknown>[]
-  const key = worthPayloadKey(version, payloads)
-  const cached = cacheFor(cachedWorthResults, catalog).get(key)
-  if (cached) return Promise.resolve(cached)
+function getWorthResult(s: ReturnType<typeof useBuildStore.getState>, prepared: PreparedWorth, catalog: Record<string, SkillItem>): Promise<WorthResult> {
+  const cached = cacheFor(cachedWorthResults, catalog).get(prepared.fingerprint)
+  if (cached) return Promise.resolve({ ...cached, version: prepared.version })
   const inFlight = cacheFor(inFlightWorthResults, catalog)
-  const existing = inFlight.get(key)
+  const existing = inFlight.get(prepared.flightKey)
   if (existing) return existing
 
   const promise = worthQueue.then(() => {
     const current = useBuildStore.getState()
-    if (current.buildVersion !== version || current.computedVersion !== version) {
+    if (current.buildVersion !== prepared.version || current.computedVersion !== prepared.version) {
       throw new Error('This worth comparison was superseded by a newer build.')
     }
-    return calculateWorth(s, version, catalog, variants, payloads)
+    return calculateWorth(s, prepared, catalog)
   })
   worthQueue = promise.then(() => undefined, () => undefined)
-  inFlight.set(key, promise)
+  inFlight.set(prepared.flightKey, promise)
   promise.then(result => {
-    inFlight.delete(key)
+    inFlight.delete(prepared.flightKey)
     if (![...result.rows.parts, ...result.rows.upgrades].some(row => row.error)) {
       const cache = cacheFor(cachedWorthResults, catalog)
-      cache.set(key, result)
+      cache.set(prepared.fingerprint, result)
       if (cache.size > 8) cache.delete(cache.keys().next().value!)
     }
-  }, () => inFlight.delete(key))
+  }, () => inFlight.delete(prepared.flightKey))
   return promise
 }
 
@@ -106,18 +130,31 @@ export function useWorthCalculation() {
     if (!spiritsResolved || !referenceResolved || !catalog || computedVersion !== version) return
     if (result?.version === version || error?.version === version) return
     let cancelled = false
-    const timer = setTimeout(async () => {
-      if (cancelled) return
-      const s = useBuildStore.getState()
-      if (s.buildVersion !== version || s.computedVersion !== version) return
-      try {
-        const nextResult = await getWorthResult(s, version, catalog)
+    const s = useBuildStore.getState()
+    if (s.buildVersion !== version || s.computedVersion !== version) return
+    const prepared = prepareWorth(s, version)
+    const cached = cacheFor(cachedWorthResults, catalog).get(prepared.fingerprint)
+    const applyResult = (promise: Promise<WorthResult>) => {
+      promise.then(nextResult => {
         if (cancelled) return
-        setResult(nextResult)
+        setResult({ ...nextResult, version })
         setError(null)
-      } catch (e) {
+      }, e => {
         if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })
-      }
+      })
+    }
+    if (cached) {
+      setResult({ ...cached, version })
+      setError(null)
+      return
+    }
+    const pending = cacheFor(inFlightWorthResults, catalog).get(prepared.flightKey)
+    if (pending) {
+      applyResult(pending)
+      return () => { cancelled = true }
+    }
+    const timer = setTimeout(() => {
+      if (!cancelled) applyResult(getWorthResult(s, prepared, catalog))
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [version, computedVersion, spiritsResolved, referenceResolved, catalog, wake, result?.version, error?.version])

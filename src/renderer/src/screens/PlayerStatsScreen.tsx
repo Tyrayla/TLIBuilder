@@ -3691,7 +3691,7 @@ function WorthPanels() {
       {loading && <div role="status" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Calculating build worth after Full DPS updates...</div>}
       {catalogUnavailable && <div role="alert">The skill catalog is unavailable. Reload the app to calculate Full DPS worth.</div>}
       {error && <div role="alert" style={{ fontSize: 12 }}>{error} <button onClick={retry}>Retry worth calculation</button></div>}
-      {result && <Row label="Current Full DPS">{fmtNum(result.baseline)}</Row>}
+      {result && <Row label="Current Full DPS">{formatWorthNumber(result.baseline)}</Row>}
       <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 6 }}>Follower valuation is unavailable. Followers are not included in the current engine payload.</div>
     </StatPanel>
     {result && <>

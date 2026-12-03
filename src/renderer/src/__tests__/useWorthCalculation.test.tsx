@@ -54,8 +54,12 @@ it('reuses a result when the same build snapshot remounts the worth tab', async 
   act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
   await tick()
   act(() => renderer.unmount())
-  act(() => useBuildStore.getState().setBuildName('Unrelated name change'))
+  act(() => {
+    useBuildStore.getState().setBuildName('Unrelated name change')
+    useBuildStore.setState({ buildVersion: 2, computedVersion: 2 })
+  })
   act(() => { renderer = TestRenderer.create(<Harness />) })
+  expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
   await tick()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
   expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
@@ -118,6 +122,18 @@ it('chunks worth batches at 20 and keeps per-variant and request failures in the
   expect(results).toHaveLength(22)
   expect(results[3]).toEqual({ error: 'This comparison failed.' })
   expect(results[20]).toEqual({ error: 'Backend unavailable' })
+})
+
+it('stops scheduling chunks when the build becomes stale', async () => {
+  let stale = false
+  vi.mocked(api.engineStatsBatch).mockImplementation(async payloads => {
+    stale = true
+    return { results: payloads.map(() => sheet(100)) }
+  })
+  await expect(fetchWorthResults(Array.from({ length: 21 }, (_, i) => ({ id: i })), () => stale))
+    .rejects.toThrow('superseded by a newer build')
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api.engineStatsBatch).mock.calls[0][0]).toHaveLength(20)
 })
 
 it('retries individual failed comparisons instead of reusing an error result', async () => {
