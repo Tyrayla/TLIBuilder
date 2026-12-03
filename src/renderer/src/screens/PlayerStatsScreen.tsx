@@ -3656,17 +3656,19 @@ function WorthTable({ rows, baseline, upgrades = false }: { rows: WorthRow[]; ba
         { value: num(baseline), stat: 'Current Full DPS', source: 'Engine', sourceName: 'Current build' },
         { value: num(row.dps), stat: upgrades ? 'Upgraded Full DPS' : 'Full DPS without part', source: 'Engine', sourceName: row.label },
       ]
-      const details = (formula: string, children: React.ReactNode) => <Breakdown title={row.label} keys={[]} formula={formula} extra={extra}>{children}</Breakdown>
+      const details = (formula: string, value: number | null, children: React.ReactNode, unit = '') => value == null
+        ? <span title={`${formula}. Unavailable because the denominator is zero.`}>{children}</span>
+        : <Breakdown title={row.label} keys={[]} total={value} totalUnit={unit} formula={formula} extra={extra}>{children}</Breakdown>
       return <tr key={row.id} style={{ borderTop: '1px solid var(--bg-inset)' }}>
         <td style={{ ...cell, textAlign: 'left', whiteSpace: 'normal', minWidth: 180 }}>
           <div>{row.label}</div>{!upgrades && <div style={{ color: 'var(--fg-muted)', fontSize: 11, marginTop: 2 }}>{row.category}</div>}
         </td>
-        <td style={cell}>{details(upgrades ? 'Full DPS with the modifier added' : 'Full DPS with the part removed', num(row.dps))}</td>
+        <td style={cell}>{details(upgrades ? 'Full DPS with the modifier added' : 'Full DPS with the part removed', row.dps, num(row.dps))}</td>
         <td style={{ ...cell, color: row.delta < 0 ? '#e57373' : row.delta > 0 ? '#81c784' : 'var(--fg-muted)' }}>
-          {details(upgrades ? 'Upgraded DPS - Current DPS' : 'Current DPS - DPS without part', `${row.delta > 0 ? '+' : ''}${num(row.delta)}`)}
+          {details(upgrades ? 'Upgraded DPS - Current DPS' : 'Current DPS - DPS without part', row.delta, `${row.delta > 0 ? '+' : ''}${num(row.delta)}`)}
         </td>
-        <td style={cell}>{details('DPS difference / Current DPS × 100', row.percent == null ? 'N/A' : `${row.percent.toFixed(2)}%`)}</td>
-        <td style={cell}>{details(upgrades ? 'Upgraded DPS / Current DPS' : 'Current DPS / DPS without part', row.multiplier == null ? 'N/A' : `×${row.multiplier.toFixed(3)}`)}</td>
+        <td style={cell}>{details('DPS difference / Current DPS × 100', row.percent == null ? null : row.percent / 100, row.percent == null ? 'N/A' : `${row.percent.toFixed(2)}%`, '%')}</td>
+        <td style={cell}>{details(upgrades ? 'Upgraded DPS / Current DPS' : 'Current DPS / DPS without part', row.multiplier, row.multiplier == null ? 'N/A' : `×${row.multiplier.toFixed(3)}`, '×')}</td>
         {upgrades && <td style={{ ...cell, textAlign: 'left', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>{row.status}</td>}
       </tr>
     })}</tbody>
