@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useContext, useRef, useLayoutEffect } from 'react'
 import { useWorthCalculation } from '../store/useWorthCalculation'
-import type { WorthRow } from '../utils/worth'
+import { formatWorthDelta, type WorthRow } from '../utils/worth'
 import { StatPanel } from '../components/StatPanel'
 import { FloatingPortal } from '@floating-ui/react'
 import { useBuildStore } from '../store/buildStore'
@@ -3654,22 +3654,27 @@ function WorthTable({ rows, baseline, upgrades = false }: { rows: WorthRow[]; ba
     <tbody>{rows.map(row => {
       const extra = [
         { value: num(baseline), stat: 'Current Full DPS', source: 'Engine', sourceName: 'Current build' },
-        { value: num(row.dps), stat: upgrades ? 'Upgraded Full DPS' : 'Full DPS without part', source: 'Engine', sourceName: row.label },
+        { value: num(row.dps ?? 0), stat: upgrades ? 'Upgraded Full DPS' : 'Full DPS without part', source: 'Engine', sourceName: row.label },
       ]
-      const details = (formula: string, value: number | null, children: React.ReactNode, unit = '') => value == null
-        ? <span title={`${formula}. Unavailable because the denominator is zero.`}>{children}</span>
+      const details = (formula: string, value: number | null, children: React.ReactNode, unit = '') => row.error
+        ? <span title={`Calculation failed for ${row.label}: ${row.error}`}>Unavailable</span>
+        : value == null
+          ? <span title={`${formula}. Unavailable because the denominator is zero.`}>{children}</span>
         : <Breakdown title={row.label} keys={[]} total={value} totalUnit={unit} formula={formula} extra={extra}>{children}</Breakdown>
       return <tr key={row.id} style={{ borderTop: '1px solid var(--bg-inset)' }}>
         <td style={{ ...cell, textAlign: 'left', whiteSpace: 'normal', minWidth: 180 }}>
           <div>{row.label}</div>{!upgrades && <div style={{ color: 'var(--fg-muted)', fontSize: 11, marginTop: 2 }}>{row.category}</div>}
+          {row.error && !upgrades && <div role="status" style={{ color: '#e57373', fontSize: 11, marginTop: 3 }}>Calculation failed for this part.</div>}
         </td>
-        <td style={cell}>{details(upgrades ? 'Full DPS with the modifier added' : 'Full DPS with the part removed', row.dps, num(row.dps))}</td>
-        <td style={{ ...cell, color: row.delta < 0 ? '#e57373' : row.delta > 0 ? '#81c784' : 'var(--fg-muted)' }}>
-          {details(upgrades ? 'Upgraded DPS - Current DPS' : 'Current DPS - DPS without part', row.delta, `${row.delta > 0 ? '+' : ''}${num(row.delta)}`)}
+        <td style={cell}>{details(upgrades ? 'Full DPS with the modifier added' : 'Full DPS with the part removed', row.dps, row.dps == null ? 'Unavailable' : num(row.dps))}</td>
+        <td style={{ ...cell, color: row.delta == null ? 'var(--fg-muted)' : row.delta < 0 ? '#e57373' : row.delta > 0 ? '#81c784' : 'var(--fg-muted)' }}>
+          {details(upgrades ? 'Upgraded DPS - Current DPS' : 'Current DPS - DPS without part', row.delta, row.delta == null ? 'Unavailable' : formatWorthDelta(row.delta))}
         </td>
         <td style={cell}>{details('DPS difference / Current DPS × 100', row.percent == null ? null : row.percent / 100, row.percent == null ? 'N/A' : `${row.percent.toFixed(2)}%`, '%')}</td>
         <td style={cell}>{details(upgrades ? 'Upgraded DPS / Current DPS' : 'Current DPS / DPS without part', row.multiplier, row.multiplier == null ? 'N/A' : `×${row.multiplier.toFixed(3)}`, '×')}</td>
-        {upgrades && <td style={{ ...cell, textAlign: 'left', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>{row.status}</td>}
+        {upgrades && <td style={{ ...cell, textAlign: 'left', color: row.error ? '#e57373' : 'var(--fg-muted)', whiteSpace: 'normal' }}>
+          {row.error ? `Calculation failed: ${row.error}` : row.status}
+        </td>}
       </tr>
     })}</tbody>
   </table></div>
@@ -3677,7 +3682,11 @@ function WorthTable({ rows, baseline, upgrades = false }: { rows: WorthRow[]; ba
 
 function WorthPanels() {
   const { result, loading, error, retry, catalogUnavailable } = useWorthCalculation()
+  const failedRows = result ? [...result.rows.parts, ...result.rows.upgrades].filter(row => row.error).length : 0
   return <div className="dark-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px' }} aria-busy={loading}>
+    {failedRows > 0 && <div role="alert" style={{ color: '#e57373', padding: 12 }}>
+      {failedRows} comparison{failedRows === 1 ? '' : 's'} failed. Failed rows are marked; <button onClick={retry} style={{ marginLeft: 4 }}>Retry all comparisons</button>.
+    </div>}
     <StatPanel title="Build worth" accent={AMBER} info="Each row removes one part from the current build and recalculates Full DPS against your configured target. Rows overlap and do not add up. Removing a part also removes the effects that depend on it. Multipliers with zero denominator are unavailable. These are engine estimates, with the same modeling limits as Calcs.">
       {loading && <div role="status" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Calculating build worth after Full DPS updates...</div>}
       {catalogUnavailable && <div role="alert">The skill catalog is unavailable. Reload the app to calculate Full DPS worth.</div>}

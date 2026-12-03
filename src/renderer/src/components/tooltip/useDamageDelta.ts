@@ -15,7 +15,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import type { StatEntry, StatSheetResponse, EquippedSupportSkill, SkillItem } from '../../api/client'
+import type { EngineStatsBatchFailure, StatEntry, StatSheetResponse, EquippedSupportSkill, SkillItem } from '../../api/client'
 import { useBuildStore } from '../../store/buildStore'
 import { buildEngineStatsPayload, type BuildState } from '../../utils/statsPayload'
 
@@ -255,7 +255,9 @@ async function computeDeltaListBatched(reqs: DeltaRequest[], s: BuildState, vers
   const results: StatSheetResponse[] = []
   for (let i = 0; i < payloads.length; i += BATCH_CHUNK) {
     const { results: chunk } = await api.engineStatsBatch(payloads.slice(i, i + BATCH_CHUNK))
-    results.push(...chunk)
+    const failure = chunk.find((result): result is EngineStatsBatchFailure => 'error' in result)
+    if (failure) throw new Error(failure.error)
+    results.push(...chunk as StatSheetResponse[])
   }
 
   todo.forEach(({ r, i }, ti) => {

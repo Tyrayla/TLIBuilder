@@ -1,4 +1,4 @@
-import type { EquippedSkill, SkillItem, StatSheetResponse } from '../api/client'
+import type { EngineStatsBatchFailure, EquippedSkill, SkillItem, StatSheetResponse } from '../api/client'
 import { resolveBaseSlot } from '../api/client'
 import { buildEngineStatsPayload, type BuildState } from './statsPayload'
 import { fullDpsContributors } from './fullDps'
@@ -107,15 +107,16 @@ export interface WorthRow {
   id: string
   label: string
   category: string
-  dps: number
-  delta: number
+  dps: number | null
+  delta: number | null
   percent: number | null
   multiplier: number | null
   status?: string
+  error?: string
 }
 
 function upgradeStatus(result: StatSheetResponse, line: string): string {
-  const resolved = result.custom_mod_statuses?.at(-1)?.resolved
+  const resolved = result.custom_mod_statuses?.find(status => status.text === line)?.resolved
   if (resolved === false) return 'Unrecognized by engine'
   const keys = Object.entries(result.stats).filter(([, entry]) =>
     [...entry.sources, ...(entry.slot_sources ?? [])].some(source => source.source_type === 'custom' && source.text === line),
@@ -125,10 +126,14 @@ function upgradeStatus(result: StatSheetResponse, line: string): string {
   return keys.some(key => result.consumable_universe!.includes(key)) ? 'Not read for this build' : 'Engine never reads this stat'
 }
 
-export function deriveWorthRows(baseline: number, variants: WorthVariant[], results: StatSheetResponse[], catalog: Record<string, SkillItem> | null) {
+export function deriveWorthRows(baseline: number, variants: WorthVariant[], results: (StatSheetResponse | EngineStatsBatchFailure)[], catalog: Record<string, SkillItem> | null) {
   if (variants.length !== results.length) throw new Error('Incomplete worth calculation. Try again.')
   const rows = variants.map((variant, i): WorthRow => {
     const result = results[i]
+    if ('error' in result) return {
+      id: variant.id, label: variant.label, category: variant.category, dps: null, delta: null,
+      percent: null, multiplier: null, error: result.error,
+    }
     const dps = fullDpsContributors(result, variant.skills, catalog).reduce((sum, c) => sum + c.dps, 0)
     const upgrade = !!variant.upgradeLine
     const delta = upgrade ? dps - baseline : baseline - dps
@@ -140,7 +145,21 @@ export function deriveWorthRows(baseline: number, variants: WorthVariant[], resu
       status: variant.upgradeLine ? upgradeStatus(result, variant.upgradeLine) : undefined,
     }
   })
-  const rank = (a: WorthRow, b: WorthRow) => b.delta - a.delta || a.id.localeCompare(b.id)
-  return { parts: rows.filter(row => !row.status).sort(rank), upgrades: rows.filter(row => row.status).sort(rank) }
+  const rank = (a: WorthRow, b: WorthRow) => {
+    if (a.delta == null) return b.delta == null ? a.id.localeCompare(b.id) : 1
+    if (b.delta == null) return -1
+    return b.delta - a.delta || a.id.localeCompare(b.id)
+  }
+  return {
+    parts: rows.filter((_, i) => !variants[i].upgradeLine).sort(rank),
+    upgrades: rows.filter((_, i) => !!variants[i].upgradeLine).sort(rank),
+  }
+}
+
+export function formatWorthDelta(value: number): string {
+  const rounded = Math.round(value)
+  const normalized = Object.is(rounded, -0) ? 0 : rounded
+  const magnitude = Math.abs(normalized).toLocaleString()
+  return normalized < 0 ? `-${magnitude}` : normalized > 0 ? `+${magnitude}` : '0'
 }
 

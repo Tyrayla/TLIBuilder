@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api/client'
+import { api, type EngineStatsBatchFailure, type StatSheetResponse } from '../api/client'
 import { useBuildStore } from './buildStore'
 import { useReferenceStore } from './referenceStore'
 import { buildEngineStatsPayload } from '../utils/statsPayload'
@@ -10,6 +10,37 @@ interface WorthResult {
   version: number
   baseline: number
   rows: ReturnType<typeof deriveWorthRows>
+}
+
+const cachedWorthResults = new WeakMap<object, WeakMap<object, WorthResult>>()
+
+function cacheWorthResult(snapshot: object, catalog: object, result: WorthResult) {
+  const byCatalog = cachedWorthResults.get(snapshot) ?? new WeakMap<object, WorthResult>()
+  byCatalog.set(catalog, result)
+  cachedWorthResults.set(snapshot, byCatalog)
+}
+
+const WORTH_BATCH_CHUNK = 20
+
+function batchError(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : 'Request failed.'
+}
+
+export async function fetchWorthResults(payloads: Record<string, unknown>[]): Promise<(StatSheetResponse | EngineStatsBatchFailure)[]> {
+  const results: (StatSheetResponse | EngineStatsBatchFailure)[] = []
+  for (let start = 0; start < payloads.length; start += WORTH_BATCH_CHUNK) {
+    const chunk = payloads.slice(start, start + WORTH_BATCH_CHUNK)
+    try {
+      const response = await api.engineStatsBatch(chunk, true)
+      results.push(...response.results.slice(0, chunk.length))
+      if (response.results.length < chunk.length) {
+        results.push(...chunk.slice(response.results.length).map(() => ({ error: 'The engine returned no result for this comparison.' })))
+      }
+    } catch (error) {
+      results.push(...chunk.map(() => ({ error: batchError(error) })))
+    }
+  }
+  return results
 }
 
 export function useWorthCalculation() {
@@ -36,13 +67,24 @@ export function useWorthCalculation() {
       if (s.buildVersion !== version || s.computedVersion !== version) return
       busy.current = true
       try {
+        const cached = cachedWorthResults.get(s)?.get(catalog)
+        if (cached?.version === version) {
+          setResult(cached)
+          setError(null)
+          return
+        }
         const variants = buildWorthVariants(s)
         // Baseline travels with variants so every number belongs to this exact snapshot.
-        const { results } = await api.engineStatsBatch([buildEngineStatsPayload(s), ...variants.map(v => v.payload)])
+        const results = await fetchWorthResults([buildEngineStatsPayload(s), ...variants.map(v => v.payload)])
         if (cancelled) return
         if (results.length !== variants.length + 1) throw new Error('Incomplete worth calculation. Try again.')
+        if ('error' in results[0]) throw new Error(`Current build calculation failed: ${results[0].error}`)
         const baseline = fullDpsContributors(results[0], s.skills, catalog).reduce((sum, c) => sum + c.dps, 0)
-        setResult({ version, baseline, rows: deriveWorthRows(baseline, variants, results.slice(1), catalog) })
+        const nextResult = { version, baseline, rows: deriveWorthRows(baseline, variants, results.slice(1), catalog) }
+        if (![...nextResult.rows.parts, ...nextResult.rows.upgrades].some(row => row.error)) {
+          cacheWorthResult(s, catalog, nextResult)
+        }
+        setResult(nextResult)
         setError(null)
       } catch (e) {
         if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })

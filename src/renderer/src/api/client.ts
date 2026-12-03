@@ -1752,6 +1752,10 @@ export type ModifierSource = 'gear' | 'spirit' | 'memory' | 'talent' | 'slate' |
 export interface ModifierMapItem { key: string; text: string; source: ModifierSource; node_id?: string }
 export interface ModifierMapResponse { results: Record<string, { stat_keys: string[] }> }
 
+export interface EngineStatsBatchFailure {
+  error: string
+}
+
 export const EMPTY_STAT_SHEET: StatSheetResponse = {
   stats: {},
   condition_maximums: {},
@@ -3540,8 +3544,10 @@ export const api = {
 
   // Compute many builds in ONE round trip — used by the catalog damage-delta tooltips, which otherwise fire one
   // call per item (dozens) and flood the single backend / Pyodide worker. Returns results in request order.
-  engineStatsBatch: (payloads: Record<string, unknown>[]): Promise<{ results: StatSheetResponse[] }> =>
-    post<{ results: StatSheetResponse[] }>('/engine/stats-batch', { requests: payloads }),
+  engineStatsBatch: (payloads: Record<string, unknown>[], continueOnError = false): Promise<{ results: (StatSheetResponse | EngineStatsBatchFailure)[] }> =>
+    post<{ results: (StatSheetResponse | EngineStatsBatchFailure)[] }>('/engine/stats-batch', {
+      requests: payloads, continue_on_error: continueOnError,
+    }),
 
   // Map raw modifier texts (spirit/memory/talent/slate) to engine stat key(s). Deterministic per
   // data version; the renderer caches results in mappingStore. Gear carries stat_key already.

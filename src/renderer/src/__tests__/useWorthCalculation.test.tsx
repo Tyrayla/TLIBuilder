@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, EMPTY_STAT_SHEET, type OffenseResult, type SkillItem, type StatSheetResponse } from '../api/client'
 import { useBuildStore } from '../store/buildStore'
 import { useReferenceStore } from '../store/referenceStore'
-import { useWorthCalculation } from '../store/useWorthCalculation'
+import { fetchWorthResults, useWorthCalculation } from '../store/useWorthCalculation'
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
@@ -49,6 +49,17 @@ it('waits for headline stats, batches the snapshot once, and displays the return
   expect(vi.mocked(api.engineStatsBatch).mock.calls[0][0][0]).toMatchObject({ main_skill: { skill_id: 'main', level: 20 }, custom_mods: [] })
 })
 
+it('reuses a result when the same build snapshot remounts the worth tab', async () => {
+  vi.mocked(api.engineStatsBatch).mockImplementation(async payloads => ({ results: payloads.map(() => sheet(100)) }))
+  act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  act(() => renderer.unmount())
+  act(() => { renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+})
+
 it('discards an in-flight old build and serializes the new batch after its headline', async () => {
   let resolve!: (value: { results: StatSheetResponse[] }) => void
   let count = 0
@@ -61,6 +72,7 @@ it('discards an in-flight old build and serializes the new batch after its headl
   act(() => useBuildStore.setState({ buildVersion: 2, computedVersion: 2, customMods: ['+10% Damage'] }))
   await tick()
   expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+  expect(renderer.toJSON()).toMatchObject({ children: ['Loading worth'] })
   await act(async () => { resolve({ results: Array.from({ length: count }, () => sheet(100)) }) })
   await tick()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 200'] })
@@ -72,8 +84,32 @@ it('shows a failed request and lets the user retry the same build', async () => 
     .mockImplementation(async payloads => ({ results: payloads.map(() => sheet(100)) }))
   act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
   await tick()
-  expect(renderer.toJSON()).toMatchObject({ children: ['Batch failed'] })
+  expect(renderer.toJSON()).toMatchObject({ children: ['Current build calculation failed: Batch failed'] })
   act(() => latest.retry())
   await tick()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
+})
+
+it('chunks worth batches at 20 and keeps per-variant and request failures in their result positions', async () => {
+  const first = Array.from({ length: 20 }, (_, i) => i === 3 ? { error: 'This comparison failed.' } : sheet(100))
+  vi.mocked(api.engineStatsBatch).mockResolvedValueOnce({ results: first })
+    .mockRejectedValueOnce(new Error('Backend unavailable'))
+  const results = await fetchWorthResults(Array.from({ length: 22 }, (_, i) => ({ id: i })))
+  expect(vi.mocked(api.engineStatsBatch).mock.calls.map(([payloads, continueOnError]) => [payloads.length, continueOnError])).toEqual([[20, true], [2, true]])
+  expect(results).toHaveLength(22)
+  expect(results[3]).toEqual({ error: 'This comparison failed.' })
+  expect(results[20]).toEqual({ error: 'Backend unavailable' })
+})
+
+it('retries individual failed comparisons instead of reusing an error result', async () => {
+  vi.mocked(api.engineStatsBatch).mockImplementationOnce(async payloads => ({
+    results: payloads.map((_, index) => index === 1 ? { error: 'This comparison failed.' } : sheet(100)),
+  })).mockImplementation(async payloads => ({ results: payloads.map(() => sheet(100)) }))
+  act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  expect(latest.result?.rows.upgrades.some(row => row.error === 'This comparison failed.')).toBe(true)
+  act(() => latest.retry())
+  await tick()
+  expect(latest.result && [...latest.result.rows.parts, ...latest.result.rows.upgrades].some(row => row.error)).toBe(false)
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(2)
 })
