@@ -1382,6 +1382,18 @@ def engine_stats_batch(req: EngineStatsBatchRequest):
     for index, request in enumerate(req.requests):
         try:
             results.append(engine_stats(request))
+        except HTTPException as exc:
+            if not req.continue_on_error:
+                raise
+            detail = exc.detail
+            if isinstance(detail, dict):
+                code = detail.get("code")
+                message = detail.get("message") or detail.get("title") or "Request failed."
+                error = f"{code}: {message}" if code else str(message)
+            else:
+                error = str(detail)
+            _LOG.warning("Stats batch comparison at index %d returned HTTP %d: %s", index, exc.status_code, error)
+            results.append({"error": error})
         except Exception:
             if not req.continue_on_error:
                 raise

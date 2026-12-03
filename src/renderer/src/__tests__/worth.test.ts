@@ -49,14 +49,14 @@ describe('worth payloads', () => {
     })
     const unresolved = state({
       buildVersion: 2, computedVersion: 1,
-      skills: [{ ...skill(6, 'Aura') }, { ...skill(2, 'Main'), supports: [{ support_index: 1, item_id: 'support', name: 'Support', skill_type: 'support_skill', level: 20, skill_tags: [], description_lines: [] }] }],
+      skills: [{ ...skill(1, 'Aura') }, { ...skill(3, 'Main'), supports: [{ support_index: 1, item_id: 'support', name: 'Support', skill_type: 'support_skill', level: 20, skill_tags: [], description_lines: [] }] }],
     })
     const skillRows = (s: BuildState) => buildWorthVariants(s)
       .filter(variant => variant.id.startsWith('skill:') || variant.id.startsWith('support:'))
       .map(variant => variant.id)
       .sort()
     expect(skillRows(engineSelected)).toEqual(['skill:2', 'support:6:0'])
-    expect(skillRows(unresolved)).toEqual(['skill:6', 'support:2:0'])
+    expect(skillRows(unresolved)).toEqual(['skill:1', 'support:3:0'])
   })
 
   it('removes a Pactspirit and its Fates before evaluating build-wide Dual Kismet pairs', () => {

@@ -96,6 +96,28 @@ def test_stats_batch_keeps_existing_fail_fast_behavior_by_default(monkeypatch):
     with pytest.raises(ValueError, match="bad request"):
         engine_stats_batch(request)
 
+
+def test_stats_batch_preserves_expected_build_error_for_one_comparison(monkeypatch, caplog):
+    from fastapi import HTTPException
+    from server import EngineStatsBatchRequest, EngineStatsRequest, engine_stats_batch
+
+    calls = 0
+
+    def compute(_request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise HTTPException(status_code=422, detail={"code": "TLI-CALC-001", "message": "Unsupported build"})
+        return {"total_dps": 123}
+
+    monkeypatch.setattr(server, "engine_stats", compute)
+    with caplog.at_level("WARNING", logger="server"):
+        response = engine_stats_batch(EngineStatsBatchRequest(
+            requests=[EngineStatsRequest(slots=[]), EngineStatsRequest(slots=[])], continue_on_error=True,
+        ))
+    assert response == {"results": [{"error": "TLI-CALC-001: Unsupported build"}, {"total_dps": 123}]}
+    assert "HTTP 422" in caplog.text
+
 # Representative payloads — extend as new mechanics land (each should exercise a Config input → engine path).
 _CASES = [
     ("chromatic_default", make_request("chromatic_shot", 20)),

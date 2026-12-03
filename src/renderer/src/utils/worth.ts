@@ -48,7 +48,8 @@ export function buildWorthVariants(s: BuildState): WorthVariant[] {
   // The headline skill can occupy any active slot. Match the engine's reported slot when current.
   const mainSlot = s.computedVersion === s.buildVersion && s.computedStats.main_skill_slot != null
     ? s.computedStats.main_skill_slot
-    : [...s.skills].filter(sk => sk.slot <= 5 && sk.enabled !== false).sort((a, b) => a.slot - b.slot)[0]?.slot
+    : s.skills.find(sk => sk.item_id === s.mainSkill?.skill_id && sk.enabled !== false)?.slot
+      ?? [...s.skills].filter(sk => sk.slot <= 5 && sk.enabled !== false).sort((a, b) => a.slot - b.slot)[0]?.slot
   s.skills.forEach((skill, i) => {
     if (skill.slot !== mainSlot) {
       add(`skill:${skill.slot}`, skill.name, `Skill · slot ${skill.slot}`, { ...s, skills: s.skills.filter((_, j) => j !== i) })
