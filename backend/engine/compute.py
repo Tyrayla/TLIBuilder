@@ -401,7 +401,11 @@ def _clamp_and_rederive(
     """Clamp numeric values to their derived maxes/mins; re-derive *_active booleans from stack counts
     and derived numerics (e.g. any_blessings) from their source sums."""
     from models.conditions import DERIVED_ACTIVE_KEYS, DERIVED_NUMERIC_KEYS
-    new_state: dict[str, float | bool] = dict(condition_state)
+    from engine.condition_state import as_condition_state
+    # Bookkeeping over every key: work on an unrecorded snapshot so clamping does not count as reading each
+    # condition, then hand the result back recording into the same log.
+    recorded = as_condition_state(condition_state)
+    new_state: dict[str, float | bool] = recorded.unrecorded()
 
     for k in new_state:
         if not isinstance(new_state[k], bool) and isinstance(new_state[k], (int, float)):
@@ -425,7 +429,7 @@ def _clamp_and_rederive(
             if not isinstance(new_state.get(sk), bool)
         )
 
-    return new_state
+    return recorded.derive(new_state)
 
 
 def _state_snapshot(condition_state: dict[str, float | bool]) -> frozenset:
@@ -718,11 +722,13 @@ def compute(
                     contributions pool by text identity (tests/legacy callers, same partition)
     """
     from engine.aggregator import aggregate
+    from engine.condition_state import ConditionState, read_if
     from engine.models import SourceEntry
     from engine.support_resolver import resolve_standard_supports
     from models.stat_meta import STAT_META
 
-    condition_state: dict[str, float | bool] = dict(build_input.condition_state)
+    # Records every condition the calculation reads (engine/condition_state.py) -> referenced_conditions.
+    condition_state: ConditionState = ConditionState(build_input.condition_state)
     manual_cond_keys = set(build_input.condition_state.keys())
     prev_snapshot = None
     # Conditions the ENGINE turns on (e.g. Splendor inflicting Numbed/Frostbite/Ignite, auto-derived Frostbite
@@ -814,7 +820,9 @@ def compute(
             if _msd and _msd.get("minion_skills"):
                 minion_owner_slots.add(main_slot)
                 slot_cats[main_slot] = _minion_owner_cat(_msd)
-    _configured_active = int(condition_state.get("active_minions") or 0)
+    # Every build passes here; only a build with a minion owner uses active_minions (read_if: same value either way).
+    _has_minion_owner = bool(minion_owner_slots)
+    _configured_active = int(read_if(condition_state, _has_minion_owner, "active_minions") or 0)
     _spirit_magi_active_capacity = _spirit_magi_base_active_count(
         skills_by_id, skills_input, build_input.main_skill, main_enabled, main_slot, _configured_active)
     if build_input.trait_id == "vigilant_breeze" and _spirit_magi_active_capacity:
@@ -830,7 +838,7 @@ def compute(
     # `active_minions` config: default = the summon-cap total (base "up to N"), so "when you have N Minion(s)" gear
     # gates against the real count by default; the user can lower it in Config to model fewer active minions (which
     # scales minion DPS in the minion pass below). Injected before the loop so the in-loop aggregator sees it.
-    _active_minions_was_defaulted = not bool(condition_state.get("active_minions"))
+    _active_minions_was_defaulted = not bool(read_if(condition_state, _has_minion_owner, "active_minions"))
     _base_total = 0
     if skills_by_id is not None and _active_minions_was_defaulted:
         for _sk in (skills_input or []):
@@ -1618,7 +1626,7 @@ def compute(
         # Effect (squidnova_effect_inc), the ONLY thing Squidnova Effect scales (NOT the separate "+% Spell Damage
         # when having Squidnova" rank line). One pooled additional factor into spell_burst_hit_dmg_additional (offense
         # applies it in burst mode via the spell_burst tag). source is rebuilt each pass → non-cumulative.
-        if condition_state.get("has_squidnova"):
+        if read_if(condition_state, _sq_threshold > 0, "has_squidnova"):
             _sq_eff = source.total("squidnova_effect_inc")
             _sq_amt = 0.16 * (1.0 + _sq_eff)
             source.add_with_source("spell_burst_hit_dmg_additional", _sq_amt, SourceEntry(
@@ -2171,8 +2179,7 @@ def compute(
                         and not (tags_lower & _SPELL_BURST_DISALLOWED_TAGS)
                         and not cooldown)
             able = M >= 1 and (inherent or enabler)
-            active_cond = new_state.get("spell_burst_active", True)
-            if able and active_cond:
+            if able and new_state.get("spell_burst_active", True):
                 # Auto-trigger: the manual toggle here; gear/support sources (Burst Activation flag, Solid River /
                 # Vorax conditional threshold) are stat-driven and finalized in offense (it needs charge_factor).
                 auto_source = ""
@@ -2618,7 +2625,7 @@ def compute(
                 count = min(_active, _max_count) if 0 < _active <= _max_count else _max_count
                 # A bespoke module returns ONE OffenseResult whose hit_forms ARE the minion's damage abilities
                 # (like a player multi-form skill), so the frontend's form dropdown / % of Total / combined view work.
-                module_condition_state = dict(condition_state)
+                module_condition_state = condition_state.copy()
                 module_condition_state["_engine_iris_merged"] = _merged
                 module_condition_state["_engine_iris_spam_empower"] = _spam_empower
                 module_condition_state["_engine_harvest_time_linked"] = any(
@@ -2644,7 +2651,7 @@ def compute(
                         text=f"Vigilant Breeze: +{_breeze_stacks:g} stacks × 16% additional damage"))
                 _normal_result = None
                 if _merged and _unmerged_effect_count > 0:
-                    _normal_condition_state = dict(module_condition_state)
+                    _normal_condition_state = module_condition_state.copy()
                     _normal_condition_state["_engine_iris_merged"] = False
                     eff.condition_state = _normal_condition_state
                     _normal_result = _mo.MINION_MODULES[owner["item_id"]](
@@ -3131,5 +3138,7 @@ def compute(
         origin_summary=origin_summary,
         reservation=reservation,
         numbed=numbed,
-        referenced_conditions=sorted(source.referenced_conditions),
+        # Conditions a gated mod names (aggregator, recorded even when the gate is off) plus every condition the
+        # calculation read (engine/condition_state.py).
+        referenced_conditions=sorted(source.referenced_conditions | condition_state.reads),
     )

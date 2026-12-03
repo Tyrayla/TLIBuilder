@@ -29,7 +29,7 @@ _POOL_SPEC = {
 def _net_at(source, condition_state, pool, pct, restoration_inputs, rates, reservation, uptime_mode,
             skill_cost_mana_per_sec=0.0, skill_cost_life_per_sec=0.0) -> float:
     pct_key, net_field = _POOL_SPEC[pool]
-    cs = dict(condition_state)
+    cs = condition_state.copy()   # keeps a ConditionState's read log
     cs[pct_key] = pct
     cons = calculate_consumption(source, condition_state=cs, rates=rates, reservation=reservation,
                                  skill_cost_mana_per_sec=skill_cost_mana_per_sec,

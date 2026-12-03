@@ -168,9 +168,8 @@ def apply_warcry_buffs(skills_input, skills_by_id, source, condition_state, upti
 
 def summarize_warcries(skills_input, skills_by_id, source, condition_state, *, power_is_manual=False) -> list[dict]:
     """Return display-only timing/effect summaries for each enabled Warcry slot."""
-    selected_power = float(condition_state.get("warcry_power", 0.0) or 0.0)
-    enemy_power = float(condition_state.get("enemy_count_weight") or 5.0)
-    power_cap = 16.0 if condition_state.get("formless_warcry_effects") else 8.0
+    # Read the Warcry conditions only once a Warcry is found, so builds without one do not list them as used.
+    selected_power = enemy_power = power_cap = None
     summaries: list[dict] = []
     previous_recording = source._recording
     source._recording = True
@@ -185,6 +184,10 @@ def summarize_warcries(skills_input, skills_by_id, source, condition_state, *, p
             tags = {str(tag).lower() for tag in data.get("skill_tags") or []}
             if "warcry" not in tags:
                 continue
+            if selected_power is None:
+                selected_power = float(condition_state.get("warcry_power", 0.0) or 0.0)
+                enemy_power = float(condition_state.get("enemy_count_weight") or 5.0)
+                power_cap = 16.0 if condition_state.get("formless_warcry_effects") else 8.0
             base_cooldown, base_duration = _BASES[skill_id]
             effective = source.materialize_for_skill(tags, equipped.get("slot"))
             base_charges = float(data.get("charges") or 1.0)
