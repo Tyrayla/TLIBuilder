@@ -57,22 +57,24 @@ function cacheFor<T>(cache: WeakMap<object, Map<string, T>>, catalog: object): M
   return entries
 }
 
-function worthPayloadFingerprint(payloads: Record<string, unknown>[]): string {
-  const serialized = JSON.stringify(payloads)
-  let first = 0x811c9dc5
-  let second = 0x9e3779b9
-  for (let i = 0; i < serialized.length; i += 1) {
-    const code = serialized.charCodeAt(i)
-    first = Math.imul(first ^ code, 0x01000193)
-    second = Math.imul(second + code, 0x85ebca6b) ^ (second >>> 13)
-  }
-  return `${serialized.length}:${first >>> 0}:${second >>> 0}`
+function rendererSkillInputs(skills: ReturnType<typeof useBuildStore.getState>['skills']) {
+  return skills.map(({ item_id, slot, name, enabled, countInDps }) => ({ item_id, slot, name, enabled, countInDps }))
 }
 
-function prepareWorth(s: ReturnType<typeof useBuildStore.getState>, version: number): PreparedWorth {
+async function prepareWorth(s: ReturnType<typeof useBuildStore.getState>, version: number): Promise<PreparedWorth> {
   const variants = buildWorthVariants(s)
   const payloads = [buildEngineStatsPayload(s), ...variants.map(variant => variant.payload)] as Record<string, unknown>[]
-  const fingerprint = worthPayloadFingerprint(payloads)
+  const serialized = JSON.stringify({
+    payloads,
+    renderer: {
+      baselineSkills: rendererSkillInputs(s.skills),
+      variants: variants.map(({ id, label, category, upgradeLine, skills }) => ({
+        id, label, category, upgradeLine, skills: rendererSkillInputs(skills),
+      })),
+    },
+  })
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized))
+  const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
   return { version, fingerprint, flightKey: `${version}:${fingerprint}`, variants, payloads }
 }
 
@@ -130,33 +132,38 @@ export function useWorthCalculation() {
     if (!spiritsResolved || !referenceResolved || !catalog || computedVersion !== version) return
     if (result?.version === version || error?.version === version) return
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const s = useBuildStore.getState()
     if (s.buildVersion !== version || s.computedVersion !== version) return
-    const prepared = prepareWorth(s, version)
-    const cached = cacheFor(cachedWorthResults, catalog).get(prepared.fingerprint)
-    const applyResult = (promise: Promise<WorthResult>) => {
-      promise.then(nextResult => {
-        if (cancelled) return
-        setResult({ ...nextResult, version })
+    void prepareWorth(s, version).then(prepared => {
+      if (cancelled) return
+      const cached = cacheFor(cachedWorthResults, catalog).get(prepared.fingerprint)
+      if (cached) {
+        setResult({ ...cached, version })
         setError(null)
-      }, e => {
-        if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })
-      })
-    }
-    if (cached) {
-      setResult({ ...cached, version })
-      setError(null)
-      return
-    }
-    const pending = cacheFor(inFlightWorthResults, catalog).get(prepared.flightKey)
-    if (pending) {
-      applyResult(pending)
-      return () => { cancelled = true }
-    }
-    const timer = setTimeout(() => {
-      if (!cancelled) applyResult(getWorthResult(s, prepared, catalog))
-    }, 400)
-    return () => { cancelled = true; clearTimeout(timer) }
+        return
+      }
+      const pending = cacheFor(inFlightWorthResults, catalog).get(prepared.flightKey)
+      const applyResult = (promise: Promise<WorthResult>) => {
+        promise.then(nextResult => {
+          if (cancelled) return
+          setResult({ ...nextResult, version })
+          setError(null)
+        }, e => {
+          if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })
+        })
+      }
+      if (pending) {
+        applyResult(pending)
+        return
+      }
+      timer = setTimeout(() => {
+        if (!cancelled) applyResult(getWorthResult(s, prepared, catalog))
+      }, 400)
+    }, e => {
+      if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })
+    })
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
   }, [version, computedVersion, spiritsResolved, referenceResolved, catalog, wake, result?.version, error?.version])
 
   const currentError = error?.version === version ? error.message : null

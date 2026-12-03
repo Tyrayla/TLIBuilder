@@ -12,6 +12,7 @@ vi.mock('../api/client', async () => {
 })
 const initial = useBuildStore.getState()
 const reference = useReferenceStore.getState()
+const realSetTimeout = globalThis.setTimeout.bind(globalThis)
 let renderer: TestRenderer.ReactTestRenderer
 let latest: ReturnType<typeof useWorthCalculation>
 function Harness() {
@@ -34,7 +35,16 @@ afterEach(() => {
   useBuildStore.setState(initial, true)
   useReferenceStore.setState(reference, true)
 })
-const tick = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(500) }) }
+const tick = async () => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500)
+    await new Promise(resolve => realSetTimeout(resolve, 0))
+    await vi.advanceTimersByTimeAsync(500)
+  })
+}
+const flushDigest = async () => {
+  await act(async () => { await new Promise(resolve => realSetTimeout(resolve, 5)) })
+}
 
 it('waits for headline stats, batches the snapshot once, and displays the returned Full DPS', async () => {
   vi.mocked(api.engineStatsBatch).mockImplementation(async payloads => ({ results: payloads.map(() => sheet(100)) }))
@@ -59,10 +69,28 @@ it('reuses a result when the same build snapshot remounts the worth tab', async 
     useBuildStore.setState({ buildVersion: 2, computedVersion: 2 })
   })
   act(() => { renderer = TestRenderer.create(<Harness />) })
+  await flushDigest()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
   await tick()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
   expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+})
+
+it('recalculates Full DPS when a renderer-only contributor toggle changes', async () => {
+  vi.mocked(api.engineStatsBatch).mockImplementationOnce(async payloads => ({ results: payloads.map(() => sheet(100)) }))
+    .mockImplementation(async payloads => ({ results: payloads.map(() => sheet(200)) }))
+  act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
+  act(() => useBuildStore.setState({
+    buildVersion: 2,
+    computedVersion: 2,
+    skills: [{ ...useBuildStore.getState().skills[0], countInDps: false }],
+  }))
+  await tick()
+  expect(renderer.toJSON()).toMatchObject({ children: ['DPS 0'] })
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(api.engineStatsBatch).mock.calls[0][0][0]).toEqual(vi.mocked(api.engineStatsBatch).mock.calls[1][0][0])
 })
 
 it('shares an in-flight calculation with a remounted worth tab', async () => {
