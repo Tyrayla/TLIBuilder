@@ -4,7 +4,8 @@ process started before the latest code change, so the UI shows results the sourc
 needing manual in-app testing.
 
 Behaviour:
-  • No backend listening on 8765-8774  → every case is skipped (so normal/CI `pytest` is unaffected).
+  • Set TLI_DEV_PYTHON_PORT to target a worktree's isolated backend.
+  • With no explicit port and no backend on 8765-8774, every live case is skipped.
   • A backend IS running                → each payload is computed BOTH live (HTTP) and in-process (import), and
                                           their key offense outputs must match. A mismatch means the running
                                           backend is STALE (or otherwise diverged) → relaunch the dev app.
@@ -12,6 +13,7 @@ Behaviour:
 Run it after relaunching, or any time the app is open, to verify the live client matches HEAD.
 """
 import json
+import os
 import urllib.request
 
 import pytest
@@ -21,16 +23,49 @@ from server import engine_stats, EngineStatsRequest
 
 
 def _find_port() -> int | None:
-    for p in range(8765, 8775):
+    configured_port = os.environ.get("TLI_DEV_PYTHON_PORT")
+    ports = [int(configured_port)] if configured_port else range(8765, 8775)
+    for p in ports:
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{p}/api/trees", timeout=1).read()
             return p
         except Exception:
             continue
+    if configured_port:
+        raise RuntimeError(f"Configured parity backend on port {configured_port} is unavailable")
     return None
 
 
 _PORT = _find_port()
+
+
+def test_find_port_uses_configured_worktree_backend(monkeypatch):
+    """An unrelated default-port backend must not become this worktree's parity target."""
+    monkeypatch.setenv("TLI_DEV_PYTHON_PORT", "8822")
+
+    class Reply:
+        def read(self):
+            return b"[]"
+
+    def local_trees(url, timeout):
+        if url == "http://127.0.0.1:8822/api/trees":
+            return Reply()
+        raise OSError("not this worktree's backend")
+
+    monkeypatch.setattr(urllib.request, "urlopen", local_trees)
+    assert _find_port() == 8822
+
+
+def test_find_port_requires_configured_backend_instead_of_falling_back(monkeypatch):
+    monkeypatch.setenv("TLI_DEV_PYTHON_PORT", "8822")
+
+    def unreachable(url, timeout):
+        raise OSError("backend stopped")
+
+    monkeypatch.setattr(urllib.request, "urlopen", unreachable)
+    with pytest.raises(RuntimeError, match="Configured parity backend on port 8822 is unavailable"):
+        _find_port()
+
 # Representative payloads — extend as new mechanics land (each should exercise a Config input → engine path).
 _CASES = [
     ("chromatic_default", make_request("chromatic_shot", 20)),
