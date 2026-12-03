@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useContext, useRef, useLayoutEffect } from 'react'
 import { useWorthCalculation } from '../store/useWorthCalculation'
-import { formatWorthDelta, type WorthRow } from '../utils/worth'
+import { formatWorthDelta, formatWorthNumber, type WorthRow } from '../utils/worth'
 import { StatPanel } from '../components/StatPanel'
 import { FloatingPortal } from '@floating-ui/react'
 import { useBuildStore } from '../store/buildStore'
@@ -3641,7 +3641,7 @@ function IncomingPanel({ incoming, defense }: { incoming: IncomingResult | null;
 
 function WorthTable({ rows, baseline, upgrades = false }: { rows: WorthRow[]; baseline: number; upgrades?: boolean }) {
   const cell: React.CSSProperties = { textAlign: 'right', padding: '7px 10px', fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
-  const num = (n: number) => Math.floor(n).toLocaleString()
+  const num = formatWorthNumber
   if (!rows.length) return <div style={{ fontSize: 12, color: '#555' }}>No data.</div>
   return <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', color: 'var(--fg-body)' }}>
     <thead><tr style={{ color: 'var(--fg-muted)' }}>

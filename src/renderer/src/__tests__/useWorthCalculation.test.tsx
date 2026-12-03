@@ -54,10 +54,29 @@ it('reuses a result when the same build snapshot remounts the worth tab', async 
   act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
   await tick()
   act(() => renderer.unmount())
+  act(() => useBuildStore.getState().setBuildName('Unrelated name change'))
   act(() => { renderer = TestRenderer.create(<Harness />) })
   await tick()
   expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
   expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+})
+
+it('shares an in-flight calculation with a remounted worth tab', async () => {
+  let resolve!: (value: { results: StatSheetResponse[] }) => void
+  let count = 0
+  vi.mocked(api.engineStatsBatch).mockImplementation(payloads => {
+    count = payloads.length
+    return new Promise(r => { resolve = r })
+  })
+  act(() => { useBuildStore.setState({ computedVersion: 1 }); renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+  act(() => renderer.unmount())
+  act(() => { renderer = TestRenderer.create(<Harness />) })
+  await tick()
+  expect(api.engineStatsBatch).toHaveBeenCalledTimes(1)
+  await act(async () => { resolve({ results: Array.from({ length: count }, () => sheet(100)) }) })
+  expect(renderer.toJSON()).toMatchObject({ children: ['DPS 100'] })
 })
 
 it('discards an in-flight old build and serializes the new batch after its headline', async () => {

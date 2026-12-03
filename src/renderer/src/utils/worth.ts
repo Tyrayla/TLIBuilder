@@ -116,7 +116,7 @@ export interface WorthRow {
 }
 
 function upgradeStatus(result: StatSheetResponse, line: string): string {
-  const resolved = result.custom_mod_statuses?.find(status => status.text === line)?.resolved
+  const resolved = result.custom_mod_statuses?.filter(status => status.text === line).at(-1)?.resolved
   if (resolved === false) return 'Unrecognized by engine'
   const keys = Object.entries(result.stats).filter(([, entry]) =>
     [...entry.sources, ...(entry.slot_sources ?? [])].some(source => source.source_type === 'custom' && source.text === line),
@@ -156,10 +156,16 @@ export function deriveWorthRows(baseline: number, variants: WorthVariant[], resu
   }
 }
 
+export function formatWorthNumber(value: number): string {
+  if (Math.abs(value) < 10) {
+    return value.toLocaleString(undefined, { minimumFractionDigits: value === 0 ? 0 : 1, maximumFractionDigits: 2 })
+  }
+  return Math.round(value).toLocaleString()
+}
+
 export function formatWorthDelta(value: number): string {
-  const rounded = Math.sign(value) * Math.round(Math.abs(value))
-  const normalized = Object.is(rounded, -0) ? 0 : rounded
-  const magnitude = Math.abs(normalized).toLocaleString()
-  return normalized < 0 ? `-${magnitude}` : normalized > 0 ? `+${magnitude}` : '0'
+  if (value === 0) return '0'
+  const magnitude = formatWorthNumber(Math.abs(value))
+  return value < 0 ? `-${magnitude}` : `+${magnitude}`
 }
 

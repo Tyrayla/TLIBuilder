@@ -65,7 +65,7 @@ def test_find_port_requires_configured_backend_instead_of_falling_back(monkeypat
         _find_port()
 
 
-def test_stats_batch_can_return_item_error_without_discarding_other_results(monkeypatch):
+def test_stats_batch_can_return_item_error_without_discarding_other_results(monkeypatch, caplog):
     from server import EngineStatsBatchRequest, EngineStatsRequest, engine_stats_batch
 
     requests = [EngineStatsRequest(slots=[]), EngineStatsRequest(slots=[])]
@@ -79,8 +79,10 @@ def test_stats_batch_can_return_item_error_without_discarding_other_results(monk
         return {"total_dps": 123}
 
     monkeypatch.setattr(server, "engine_stats", compute)
-    response = engine_stats_batch(EngineStatsBatchRequest(requests=requests, continue_on_error=True))
+    with caplog.at_level("ERROR", logger="server"):
+        response = engine_stats_batch(EngineStatsBatchRequest(requests=requests, continue_on_error=True))
     assert response == {"results": [{"error": "This comparison failed."}, {"total_dps": 123}]}
+    assert "Stats batch comparison at index 0 failed" in caplog.text
 
 
 def test_stats_batch_keeps_existing_fail_fast_behavior_by_default(monkeypatch):

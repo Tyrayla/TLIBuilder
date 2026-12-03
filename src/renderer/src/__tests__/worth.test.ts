@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useBuildStore } from '../store/buildStore'
 import { useReferenceStore } from '../store/referenceStore'
-import { buildWorthVariants, deriveWorthRows, formatWorthDelta } from '../utils/worth'
+import { buildWorthVariants, deriveWorthRows, formatWorthDelta, formatWorthNumber } from '../utils/worth'
 import { fullDpsContributors } from '../utils/fullDps'
 import type { BuildState } from '../utils/statsPayload'
 import { EMPTY_STAT_SHEET, type EquippedGearItem, type EquippedSkill, type OffenseResult, type SkillItem, type StatSheetResponse } from '../api/client'
@@ -88,6 +88,7 @@ describe('worth results', () => {
     const results = [sheet(0), sheet(80), sheet(110), sheet(101)]
     results[2].custom_mod_statuses = [
       { text: '+10% additional Damage', resolved: false, stat_display: null },
+      { text: '+10% additional Damage', resolved: true, stat_display: 'Damage' },
       { text: 'an unrelated later line', resolved: true, stat_display: 'Damage' },
     ]
     results[3].custom_mod_statuses = [{ text: selected[3].upgradeLine!, resolved: false, stat_display: null }]
@@ -97,21 +98,23 @@ describe('worth results', () => {
       ['Weapon', 0, 100, 100, null], ['Helmet', 80, 20, 20, 1.25],
     ])
     expect(rows.upgrades.map(r => [r.dps, r.delta, r.multiplier, r.status])).toEqual([
-      [110, 10, 1.1, 'Unrecognized by engine'], [101, 1, 1.01, 'Unrecognized by engine'],
+      [110, 10, 1.1, 'Read status unavailable'], [101, 1, 1.01, 'Unrecognized by engine'],
     ])
     expect(deriveWorthRows(0, [selected[0]], [sheet(50)], catalog).parts[0]).toMatchObject({ delta: -50, percent: null, multiplier: 0 })
   })
 
-  it('keeps failed variants visible below successful rows and rounds signed deltas toward nearest integer', () => {
+  it('keeps failed variants visible and preserves small signed DPS changes in the display', () => {
     const variants = buildWorthVariants(state({ gear: [gear('weapon1', 'Weapon')] }))
     const weapon = variants.find(v => v.id === 'gear:0')!
     const upgrade = variants.find(v => v.upgradeLine === '+10% additional Damage')!
     const rows = deriveWorthRows(100, [weapon, upgrade], [{ error: 'This comparison failed.' }, sheet(100.9)], catalog)
     expect(rows.parts[0]).toMatchObject({ label: 'Weapon', error: 'This comparison failed.', dps: null, delta: null })
     expect(rows.upgrades[0]).toMatchObject({ label: '+10% additional Damage', delta: 0.9000000000000057 })
-    expect(formatWorthDelta(-0.4)).toBe('0')
-    expect(formatWorthDelta(0.9)).toBe('+1')
-    expect(formatWorthDelta(-0.5)).toBe('-1')
-    expect(formatWorthDelta(0.5)).toBe('+1')
+    expect(formatWorthDelta(-0.4)).toBe('-0.4')
+    expect(formatWorthDelta(0.9)).toBe('+0.9')
+    expect(formatWorthDelta(-0.5)).toBe('-0.5')
+    expect(formatWorthDelta(0.5)).toBe('+0.5')
+    expect(formatWorthNumber(0.4)).toBe('0.4')
+    expect(formatWorthNumber(10.6)).toBe('11')
   })
 })

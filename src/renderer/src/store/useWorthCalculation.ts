@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { api, type EngineStatsBatchFailure, type StatSheetResponse } from '../api/client'
+import { useEffect, useState } from 'react'
+import { api, type EngineStatsBatchFailure, type SkillItem, type StatSheetResponse } from '../api/client'
 import { useBuildStore } from './buildStore'
 import { useReferenceStore } from './referenceStore'
 import { buildEngineStatsPayload } from '../utils/statsPayload'
@@ -12,13 +12,9 @@ interface WorthResult {
   rows: ReturnType<typeof deriveWorthRows>
 }
 
-const cachedWorthResults = new WeakMap<object, WeakMap<object, WorthResult>>()
-
-function cacheWorthResult(snapshot: object, catalog: object, result: WorthResult) {
-  const byCatalog = cachedWorthResults.get(snapshot) ?? new WeakMap<object, WorthResult>()
-  byCatalog.set(catalog, result)
-  cachedWorthResults.set(snapshot, byCatalog)
-}
+const cachedWorthResults = new WeakMap<object, Map<string, WorthResult>>()
+const inFlightWorthResults = new WeakMap<object, Map<string, Promise<WorthResult>>>()
+let worthQueue: Promise<void> = Promise.resolve()
 
 const WORTH_BATCH_CHUNK = 20
 
@@ -43,6 +39,59 @@ export async function fetchWorthResults(payloads: Record<string, unknown>[]): Pr
   return results
 }
 
+function cacheFor<T>(cache: WeakMap<object, Map<string, T>>, catalog: object): Map<string, T> {
+  let entries = cache.get(catalog)
+  if (!entries) {
+    entries = new Map()
+    cache.set(catalog, entries)
+  }
+  return entries
+}
+
+function worthPayloadKey(version: number, payloads: Record<string, unknown>[]): string {
+  return `${version}:${JSON.stringify(payloads)}`
+}
+
+function calculateWorth(s: ReturnType<typeof useBuildStore.getState>, version: number, catalog: Record<string, SkillItem>, variants: ReturnType<typeof buildWorthVariants>, payloads: Record<string, unknown>[]): Promise<WorthResult> {
+  return (async () => {
+    const results = await fetchWorthResults(payloads)
+    if (results.length !== variants.length + 1) throw new Error('Incomplete worth calculation. Try again.')
+    if ('error' in results[0]) throw new Error(`Current build calculation failed: ${results[0].error}`)
+    const baseline = fullDpsContributors(results[0], s.skills, catalog).reduce((sum, c) => sum + c.dps, 0)
+    return { version, baseline, rows: deriveWorthRows(baseline, variants, results.slice(1), catalog) }
+  })()
+}
+
+function getWorthResult(s: ReturnType<typeof useBuildStore.getState>, version: number, catalog: Record<string, SkillItem>): Promise<WorthResult> {
+  const variants = buildWorthVariants(s)
+  const payloads = [buildEngineStatsPayload(s), ...variants.map(variant => variant.payload)] as Record<string, unknown>[]
+  const key = worthPayloadKey(version, payloads)
+  const cached = cacheFor(cachedWorthResults, catalog).get(key)
+  if (cached) return Promise.resolve(cached)
+  const inFlight = cacheFor(inFlightWorthResults, catalog)
+  const existing = inFlight.get(key)
+  if (existing) return existing
+
+  const promise = worthQueue.then(() => {
+    const current = useBuildStore.getState()
+    if (current.buildVersion !== version || current.computedVersion !== version) {
+      throw new Error('This worth comparison was superseded by a newer build.')
+    }
+    return calculateWorth(s, version, catalog, variants, payloads)
+  })
+  worthQueue = promise.then(() => undefined, () => undefined)
+  inFlight.set(key, promise)
+  promise.then(result => {
+    inFlight.delete(key)
+    if (![...result.rows.parts, ...result.rows.upgrades].some(row => row.error)) {
+      const cache = cacheFor(cachedWorthResults, catalog)
+      cache.set(key, result)
+      if (cache.size > 8) cache.delete(cache.keys().next().value!)
+    }
+  }, () => inFlight.delete(key))
+  return promise
+}
+
 export function useWorthCalculation() {
   const version = useBuildStore(s => s.buildVersion)
   const computedVersion = useBuildStore(s => s.computedVersion)
@@ -53,45 +102,21 @@ export function useWorthCalculation() {
   const [result, setResult] = useState<WorthResult | null>(null)
   const [error, setError] = useState<{ version: number; message: string } | null>(null)
   const [wake, setWake] = useState(0)
-  const busy = useRef(false)
-  const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-
   useEffect(() => {
     if (!spiritsResolved || !referenceResolved || !catalog || computedVersion !== version) return
-    if (result?.version === version || error?.version === version || busy.current) return
+    if (result?.version === version || error?.version === version) return
     let cancelled = false
     const timer = setTimeout(async () => {
       if (cancelled) return
       const s = useBuildStore.getState()
       if (s.buildVersion !== version || s.computedVersion !== version) return
-      busy.current = true
       try {
-        const cached = cachedWorthResults.get(s)?.get(catalog)
-        if (cached?.version === version) {
-          setResult(cached)
-          setError(null)
-          return
-        }
-        const variants = buildWorthVariants(s)
-        // Baseline travels with variants so every number belongs to this exact snapshot.
-        const results = await fetchWorthResults([buildEngineStatsPayload(s), ...variants.map(v => v.payload)])
+        const nextResult = await getWorthResult(s, version, catalog)
         if (cancelled) return
-        if (results.length !== variants.length + 1) throw new Error('Incomplete worth calculation. Try again.')
-        if ('error' in results[0]) throw new Error(`Current build calculation failed: ${results[0].error}`)
-        const baseline = fullDpsContributors(results[0], s.skills, catalog).reduce((sum, c) => sum + c.dps, 0)
-        const nextResult = { version, baseline, rows: deriveWorthRows(baseline, variants, results.slice(1), catalog) }
-        if (![...nextResult.rows.parts, ...nextResult.rows.upgrades].some(row => row.error)) {
-          cacheWorthResult(s, catalog, nextResult)
-        }
         setResult(nextResult)
         setError(null)
       } catch (e) {
         if (!cancelled) setError({ version, message: e instanceof Error ? e.message : 'Worth calculation failed.' })
-      } finally {
-        busy.current = false
-        // A build edited during the batch gets a fresh run after its headline calculation.
-        if (mounted.current) setWake(n => n + 1)
       }
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
