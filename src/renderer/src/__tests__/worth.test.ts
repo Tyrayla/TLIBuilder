@@ -41,6 +41,24 @@ describe('worth payloads', () => {
     expect(s.skills[0].supports.map(s => s.support_index)).toEqual([1, 2])
   })
 
+  it('uses the engine-selected main slot and falls back to an active slot before stats resolve', () => {
+    const engineSelected = state({
+      buildVersion: 2, computedVersion: 2,
+      computedStats: { ...base.computedStats, main_skill_slot: 6 },
+      skills: [{ ...skill(2, 'Other') }, { ...skill(6, 'Main'), supports: [{ support_index: 1, item_id: 'support', name: 'Support', skill_type: 'support_skill', level: 20, skill_tags: [], description_lines: [] }] }],
+    })
+    const unresolved = state({
+      buildVersion: 2, computedVersion: 1,
+      skills: [{ ...skill(6, 'Aura') }, { ...skill(2, 'Main'), supports: [{ support_index: 1, item_id: 'support', name: 'Support', skill_type: 'support_skill', level: 20, skill_tags: [], description_lines: [] }] }],
+    })
+    const skillRows = (s: BuildState) => buildWorthVariants(s)
+      .filter(variant => variant.id.startsWith('skill:') || variant.id.startsWith('support:'))
+      .map(variant => variant.id)
+      .sort()
+    expect(skillRows(engineSelected)).toEqual(['skill:2', 'support:6:0'])
+    expect(skillRows(unresolved)).toEqual(['skill:6', 'support:2:0'])
+  })
+
   it('removes a Pactspirit and its Fates before evaluating build-wide Dual Kismet pairs', () => {
     const spirit = { item_id: 'spirit', name: 'Spirit', slots: [{ ring: 'inner', name: 'Node', effect: [] }], upgrade_ranks: [] } as unknown as BuildState['allSpirits'][number]
     const fate = { name: 'Pair', shortName: 'Pair', kind: 'dual_kismet', nodeTier: 'micro', effectText: '+10% Damage' } as const
