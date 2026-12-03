@@ -1368,6 +1368,7 @@ def engine_stats(req: EngineStatsRequest):
 
 class EngineStatsBatchRequest(BaseModel):
     requests: list[EngineStatsRequest]
+    continue_on_error: bool = False
 
 
 @app.post("/api/engine/stats-batch")
@@ -1377,7 +1378,30 @@ def engine_stats_batch(req: EngineStatsBatchRequest):
     single backend (and the Pyodide worker on web) so the headline recalc and saves queue behind the whole storm.
     Batching collapses that to a single request — the per-call HTTP/IPC (and web worker) overhead is paid once.
     Each result is a full StatSheet (same shape as /engine/stats) so the caller diffs them exactly as before."""
-    return {"results": [engine_stats(r) for r in req.requests]}
+    results = []
+    for index, request in enumerate(req.requests):
+        try:
+            results.append(engine_stats(request))
+        except HTTPException as exc:
+            if not req.continue_on_error:
+                raise
+            detail = exc.detail
+            if isinstance(detail, dict):
+                code = detail.get("code")
+                message = detail.get("message") or detail.get("title") or "Request failed."
+                error = f"{code}: {message}" if code else str(message)
+            else:
+                error = str(detail)
+            _LOG.warning("Stats batch comparison at index %d returned HTTP %d: %s", index, exc.status_code, error)
+            results.append({"error": error})
+        except Exception:
+            if not req.continue_on_error:
+                raise
+            # Worth comparisons can contain independent hypothetical builds. Keep an invalid variant
+            # from discarding the baseline and every other comparison in the same batch.
+            _LOG.exception("Stats batch comparison at index %d failed", index)
+            results.append({"error": "This comparison failed."})
+    return {"results": results}
 
 
 # ── Conditions ─────────────────────────────────────────────────────────────────
