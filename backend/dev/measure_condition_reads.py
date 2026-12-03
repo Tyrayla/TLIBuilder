@@ -86,8 +86,7 @@ def main() -> None:
             newly[k].append(name)
         for k in (referenced - reads) & gated:
             lost[k].append(name)
-    ids = [c[0] for c in cases]
-    print(f"cases probed: {len(ids)}, failures: {len(failures)}")
+    print(f"cases probed: {len(cases)}, failures: {len(failures)}")
     print("\nNEWLY SHOWN (read but not referenced) - key: count [examples]")
     for k, v in sorted(newly.items(), key=lambda kv: -len(kv[1])):
         print(f"  {k}: {len(v)} {v[:4]}")

@@ -3139,6 +3139,7 @@ def compute(
         reservation=reservation,
         numbed=numbed,
         # Conditions a gated mod names (aggregator, recorded even when the gate is off) plus every condition the
-        # calculation read (engine/condition_state.py).
-        referenced_conditions=sorted(source.referenced_conditions | condition_state.reads),
+        # calculation read (engine/condition_state.py). Engine-internal keys ("_engine_*") are not conditions.
+        referenced_conditions=sorted(k for k in source.referenced_conditions | condition_state.reads
+                                     if isinstance(k, str) and not k.startswith("_")),
     )

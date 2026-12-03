@@ -119,6 +119,29 @@ def test_spirit_magus_lists_active_minions():
     assert "active_minions" in _referenced("summon_thunder_magus")
 
 
+def test_electric_overload_lists_its_condition():
+    refs = _referenced("chain_lightning", attached_supports=_support("electric_overload", "support_skill"))
+    assert "electric_overload" in refs
+
+
+def test_wind_stalker_lists_performing_multistrike():
+    assert "performing_multistrike" in _referenced("chain_lightning", trait_id="wind_stalker")
+
+
+def test_warcry_power_is_listed_only_with_a_warcry():
+    with_warcry = make_request("chain_lightning", 20)
+    with_warcry["skills"].append({"slot": 2, "skill_id": "fearless_warcry", "level": 20})
+    r = engine_stats(EngineStatsRequest(**with_warcry))
+    r = r if isinstance(r, dict) else r.model_dump()
+    assert "warcry_power" in r["referenced_conditions"]
+    assert "warcry_power" not in _referenced("chain_lightning")
+
+
+def test_engine_internal_keys_are_not_listed():
+    for refs in (_referenced("summon_erosion_magus"), _referenced("chain_lightning", trait_id="vigilant_breeze")):
+        assert not [k for k in refs if k.startswith("_")]
+
+
 def test_unrelated_build_does_not_list_conditions_read_only_for_bookkeeping():
     # Every build checks these before it knows whether it uses them; a plain Chain Lightning build does not.
     refs = _referenced("chain_lightning")
