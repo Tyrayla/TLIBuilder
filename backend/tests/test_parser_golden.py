@@ -127,3 +127,53 @@ def test_existing_support_reader_exception_is_preserved():
         "type": "ValueError", "message": "could not convert string to float: 'Adds 2 - 3 Fire Damage to the supported skill'"}
     assert result["stat_keys"] == ["fire_attack_dmg_flat_max", "fire_attack_dmg_flat_min",
                                     "fire_spell_dmg_flat_max", "fire_spell_dmg_flat_min"]
+
+
+def test_affix_without_kind_is_still_in_the_corpus(tmp_path):
+    root = make_season(tmp_path, {"_legendary_gear.json": {"items": [{"variants": {"base": {
+        "explicits": [{"raw_text": "+8% Fire Damage"}]}}}]}})
+    rows, _ = golden.collect_corpus(root, "TEST")
+    assert [row["text"] for row in rows] == ["+8% Fire Damage"]
+    assert rows[0]["readings"][0]["context"] == {"mode": "gear", "affix": {"affix_kind": "numeric"}}
+
+
+def test_support_corpus_retains_scaling_tiers_and_raw_context(tmp_path):
+    text = "+8% Fire Damage for the supported skill"
+    root = make_season(tmp_path, {"_skills.json": {"skills": [{
+        "item_id": "synthetic_support", "skill_type": "support_skill", "skill_tags": ["Spell"],
+        "description_lines": [{"text": "Supports Spell Skills. " + text}],
+        "progression": [{"level": 1, "values": {text: "8"}}, {"level": 2, "values": {text: "12"}}],
+    }]}})
+    rows, _ = golden.collect_corpus(root, "TEST")
+    readings = [r for row in rows for r in row["readings"]]
+    support = next(r["context"] for r in readings if r["context"]["mode"] == "support")
+    assert support["line"]["tier_values"] == {1: "8", 2: "12"}
+    assert support["line"]["scaling"] is True
+    assert support["item_id"] == "synthetic_support"
+    assert support["gate"] == "spell-only"
+    assert sorted({r["context"]["mode"] for r in readings}) == ["skill", "support"]
+    assert {o["source"] for r in readings for o in r["origins"]} == {"support_skill"}
+
+
+@_PARSER_DATA
+def test_partial_gear_catalog_mapping_does_not_hide_unsupported_clause(monkeypatch):
+    import server
+    text = "+8% Fire Damage. Unmodeled widgets"
+    # A catalog rule can recognize the whole affix while clause parsing leaves
+    # a gap. The report must retain that gap even when the primary path has keys.
+    monkeypatch.setitem(server._MULTI_STAT_OVERRIDES, server._norm_expr(text), ["fire_dmg_inc"])
+    result = golden.read_line(text, {"mode": "gear"})
+    assert result["catalog"]["stat_keys"] == ["fire_dmg_inc"]
+    assert [c["resolved"] for c in result["clauses"]] == [True, False]
+    assert result["status"] == "unsupported"
+    assert result["reason"] == "At least one gear clause is unresolved"
+
+
+@_PARSER_DATA
+def test_explicit_inert_capture_and_unknown_text_have_distinct_statuses():
+    inert = golden.read_line("The supported skill cannot inflict Ignite", {"mode": "support", "item_id": "synthetic_support"})
+    unknown = golden.read_line("Unmodeled widgets", {"mode": "memory"})
+    assert (inert["status"], inert["stat_keys"], inert["reason"]) == (
+        "inert", ["cannot_inflict_ignite"], "Support mapper explicitly captures this line as inert")
+    assert (unknown["status"], unknown["stat_keys"], unknown["reason"]) == (
+        "unsupported", [], "No result from the source resolver")

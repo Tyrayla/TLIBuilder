@@ -53,6 +53,8 @@ TEXT_FIELDS = {
     "implicit", "detail", "description_lines", "simple_description", "detailed_description",
     "base_affixes", "random_affixes", "affix", "effect_text", "main_skill_effect",
 }
+AFFIX_FIELDS = {"affixes", "base_affixes", "random_affixes", "implicits", "explicits",
+                "corrosion_base_affixes", "sweet_dream_affixes"}
 SKIP_FIELDS = {"glossary", "raw_text", "expression", "numeric_values", "effect_raw"}
 PERMISSIVE = {
     "enemy_cursed": True, "enemy_numbed": True, "numbed_stacks": 10,
@@ -106,8 +108,9 @@ def collect_corpus(root: Path, season: str) -> tuple[list[dict], list[str]]:
             item_id = obj.get("item_id", item_id)
             if source == "belt_blends" and obj.get("talent_type") not in (None, "core"):
                 mode = "node"
-            if "raw_text" in obj and "affix_kind" in obj:
+            if "raw_text" in obj and ("affix_kind" in obj or field in AFFIX_FIELDS):
                 affix = {k: obj[k] for k in ("affix_kind", "condition", "numeric_values") if k in obj}
+                affix.setdefault("affix_kind", "numeric")
                 add(obj["raw_text"], source, "gear", path, affix=affix)
                 return
             if "text" in obj and field in TEXT_FIELDS:
@@ -197,8 +200,10 @@ def read_line(text: str, context: dict) -> dict:
         accepted = bool(keys) or any(c["resolved"] for c in clauses)
         if any(not c["resolved"] for c in clauses):
             reason = "At least one gear clause is unresolved"
-            # A primary catalog mapping is still the engine's first choice.
-            accepted = bool(server._affix_stat_keys(catalog))
+            # A catalog-only single-line format (such as a weapon base or a
+            # signed roll range) can resolve without the freeform clause parser.
+            # Multiple clauses must each resolve to count the whole line.
+            accepted = len(clauses) == 1 and bool(server._affix_stat_keys(catalog))
     elif mode in ("node", "core"):
         from engine.core_talent_resolver import _resolve_talent
         from engine.node_resolver import _resolve_node

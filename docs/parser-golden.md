@@ -26,6 +26,7 @@ Unknown season catalogs fail the command until their modifier fields are classif
 Names, glossary definitions, icon paths, flavor text, crosswalks, and numerical base-stat tables are excluded.
 
 Coverage counts distinct text within each source. If any context is unsupported, that source's line counts as unsupported.
+Multi-clause gear lines count as unsupported when any clause fails, even if the catalog maps part of the line.
 Unsupported wordings replace numbers with `#` and sort by frequency, then wording.
 The reports measure text resolution. A resolved key can be unused by the engine, so the golden also records `unconsumed_keys` using the existing coverage universe.
 An inert result means the support mapper explicitly captures the line without a DPS effect.
