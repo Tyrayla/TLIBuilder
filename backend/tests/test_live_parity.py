@@ -19,6 +19,7 @@ import urllib.request
 import pytest
 
 from tests.mock_build import make_request
+import server
 from server import engine_stats, EngineStatsRequest
 
 
@@ -34,9 +35,6 @@ def _find_port() -> int | None:
     if configured_port:
         raise RuntimeError(f"Configured parity backend on port {configured_port} is unavailable")
     return None
-
-
-_PORT = _find_port()
 
 
 def test_find_port_uses_configured_worktree_backend(monkeypatch):
@@ -66,6 +64,36 @@ def test_find_port_requires_configured_backend_instead_of_falling_back(monkeypat
     with pytest.raises(RuntimeError, match="Configured parity backend on port 8822 is unavailable"):
         _find_port()
 
+
+def test_stats_batch_can_return_item_error_without_discarding_other_results(monkeypatch):
+    from server import EngineStatsBatchRequest, EngineStatsRequest, engine_stats_batch
+
+    requests = [EngineStatsRequest(slots=[]), EngineStatsRequest(slots=[])]
+    calls = 0
+
+    def compute(_request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("bad variant")
+        return {"total_dps": 123}
+
+    monkeypatch.setattr(server, "engine_stats", compute)
+    response = engine_stats_batch(EngineStatsBatchRequest(requests=requests, continue_on_error=True))
+    assert response == {"results": [{"error": "This comparison failed."}, {"total_dps": 123}]}
+
+
+def test_stats_batch_keeps_existing_fail_fast_behavior_by_default(monkeypatch):
+    from server import EngineStatsBatchRequest, EngineStatsRequest, engine_stats_batch
+
+    def fail(_request):
+        raise ValueError("bad request")
+
+    monkeypatch.setattr(server, "engine_stats", fail)
+    request = EngineStatsBatchRequest(requests=[EngineStatsRequest(slots=[])])
+    with pytest.raises(ValueError, match="bad request"):
+        engine_stats_batch(request)
+
 # Representative payloads — extend as new mechanics land (each should exercise a Config input → engine path).
 _CASES = [
     ("chromatic_default", make_request("chromatic_shot", 20)),
@@ -75,8 +103,11 @@ _CASES = [
 
 
 def _live(payload: dict) -> dict:
+    port = _find_port()
+    if port is None:
+        pytest.skip("no live dev backend on 8765-8774 (start the app to run live parity)")
     req = urllib.request.Request(
-        f"http://127.0.0.1:{_PORT}/api/engine/stats",
+        f"http://127.0.0.1:{port}/api/engine/stats",
         data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     return json.loads(urllib.request.urlopen(req, timeout=30).read())
 
@@ -90,7 +121,6 @@ def _source(payload: dict) -> dict:
 _KEYS = ("total_dps", "total_dps_vs_target", "skills_per_second")
 
 
-@pytest.mark.skipif(_PORT is None, reason="no live dev backend on 8765-8774 (start the app to run live parity)")
 @pytest.mark.parametrize("name,payload", _CASES, ids=[c[0] for c in _CASES])
 def test_live_matches_source(name, payload):
     live, src = _live(payload), _source(payload)
