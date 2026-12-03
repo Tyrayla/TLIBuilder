@@ -78,6 +78,8 @@ def test_report_ranks_number_normalized_wordings_and_keeps_partial_gaps():
 def test_pin_check_and_changed_rule_names_the_line(tmp_path, monkeypatch, capsys):
     # Synthetic input is public. The expected stat and amount follow the parser's
     # percent convention; no private dataset text is embedded in this test.
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     root = make_season(tmp_path, {"_hero_memories.json": {"fixed_affixes": [{"modifier": "+8% Fire Damage"}]}})
     monkeypatch.setattr(golden, "data_root", lambda: root)
     assert golden.main(["--pin", "--season", "TEST"]) == 0
@@ -177,3 +179,51 @@ def test_explicit_inert_capture_and_unknown_text_have_distinct_statuses():
         "inert", ["cannot_inflict_ignite"], "Support mapper explicitly captures this line as inert")
     assert (unknown["status"], unknown["stat_keys"], unknown["reason"]) == (
         "unsupported", [], "No result from the source resolver")
+
+
+@_PARSER_DATA
+@pytest.mark.parametrize("ci_variable", ["CI", "GITHUB_ACTIONS"])
+def test_ci_check_never_prints_private_modifier_text(tmp_path, monkeypatch, capsys, ci_variable):
+    text = "+8% Fire Damage"
+    root = make_season(tmp_path, {"_hero_memories.json": {"fixed_affixes": [{"modifier": text}]}})
+    monkeypatch.setattr(golden, "data_root", lambda: root)
+    assert golden.main(["--pin", "--season", "TEST"]) == 0
+    from engine import mod_parser
+    monkeypatch.setitem(mod_parser._EXPRESSION_STAT_OVERRIDES, "+(#) % fire damage", "cold_dmg_inc")
+    monkeypatch.setenv(ci_variable, "true")
+    capsys.readouterr()
+    assert golden.main(["--check", "--season", "TEST"]) == 1
+    output = capsys.readouterr().out
+    assert "TEST.jsonl" in output
+    assert "redacted" in output
+    assert text not in output
+    assert "fire_dmg_inc" not in output
+    assert "cold_dmg_inc" not in output
+
+
+def test_ranked_example_points_at_the_unsupported_context():
+    rows = [{"text": "Unmodeled widgets", "readings": [
+        {"origins": [{"source": "gear", "path": "resolved/path"}], "result": {"status": "resolved"}},
+        {"origins": [{"source": "gear", "path": "unsupported/path"}], "result": {"status": "unsupported"}},
+    ]}]
+    report = golden.coverage_report(rows, "TEST", ["synthetic.json"])
+    assert report["unsupported_wordings"][0]["example"] == {
+        "text": "Unmodeled widgets", "source": "gear", "path": "unsupported/path"}
+
+
+@_PARSER_DATA
+def test_pin_preserves_a_reader_exception_as_an_unsupported_result(tmp_path, monkeypatch):
+    text = "+8% Fire Damage for the supported skill"
+    root = make_season(tmp_path, {"_skills.json": {"skills": [{
+        "item_id": "synthetic_support", "skill_type": "support_skill", "skill_tags": ["Spell"],
+        "description_lines": ["Supports Spell Skills. " + text],
+        "progression": [{"level": "bad", "values": {text: "8"}}],
+    }]}})
+    monkeypatch.setattr(golden, "data_root", lambda: root)
+    assert golden.main(["--pin", "--season", "TEST"]) == 0
+    rows = [json.loads(line) for line in (root / "parser-golden" / "TEST.jsonl").read_text(encoding="utf-8").splitlines()]
+    result = next(r["result"] for row in rows for r in row["readings"] if r["context"]["mode"] == "support")
+    assert result == {"status": "unsupported", "resolved": False, "stat_keys": [],
+                      "reason": "Source resolver raised an exception",
+                      "error": {"type": "ValueError", "message": "invalid literal for int() with base 10: 'bad'"}}
+    assert golden.main(["--check", "--season", "TEST"]) == 0

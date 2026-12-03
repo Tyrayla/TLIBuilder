@@ -36,4 +36,6 @@ Trait text uses the generic text reader. This report does not verify bespoke tra
 
 The backend corpus test skips when the private golden directory is absent.
 If the directory exists but a season baseline or report is missing, the test fails.
+When `CI` or `GITHUB_ACTIONS` is enabled, failures name the changed artifacts and redact private diff text.
+Run the check locally to inspect the full modifier diffs.
 Review baseline updates with the same care as parser changes. The first pin captures existing behavior, including incorrect results.

@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 import difflib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -70,6 +71,11 @@ def stable(value) -> str:
 
 def data_root() -> Path:
     return Path(season_manager._DATA_ROOT)
+
+
+def public_ci() -> bool:
+    return any(os.environ.get(name, "").strip().lower() not in ("", "0", "false")
+               for name in ("CI", "GITHUB_ACTIONS"))
 
 
 def selected_season(season: str | None) -> str:
@@ -243,7 +249,7 @@ def read_line(text: str, context: dict) -> dict:
                     try:
                         mapped = map_line(line, level, cat, conds)
                         probe["contributions"] = [asdict(c) for c in mapped]
-                    except (ValueError, TypeError, ZeroDivisionError) as exc:
+                    except Exception as exc:
                         # Pin existing reader failures as results too. Do not
                         # repair or omit malformed lines in a baseline capture.
                         probe.update(contributions=[], error={"type": type(exc).__name__, "message": str(exc)})
@@ -277,9 +283,17 @@ def read_line(text: str, context: dict) -> dict:
 
 def snapshot(root: Path, season: str) -> tuple[list[dict], dict]:
     rows, files = collect_corpus(root, season)
+    # Missing global parser metadata is an installation error, not thousands of
+    # unsupported lines. Import before capturing individual reader exceptions.
+    import server  # noqa: F401
     for row in rows:
         for reading in row["readings"]:
-            reading["result"] = read_line(row["text"], reading["context"])
+            try:
+                reading["result"] = read_line(row["text"], reading["context"])
+            except Exception as exc:
+                reading["result"] = {"status": "unsupported", "resolved": False, "stat_keys": [],
+                                     "reason": "Source resolver raised an exception",
+                                     "error": {"type": type(exc).__name__, "message": str(exc)}}
     return rows, coverage_report(rows, season, files)
 
 
@@ -299,7 +313,8 @@ def coverage_report(rows: list[dict], season: str, files: list[str]) -> dict:
             if status == "unsupported":
                 pattern = re.sub(r"\d+(?:[.,]\d+)?", "#", row["text"])
                 pattern = " ".join(pattern.split()).casefold()
-                origin = next(o for r in readings for o in r["origins"] if o["source"] == source)
+                origin = next(o for r in readings if r["result"]["status"] == "unsupported"
+                              for o in r["origins"] if o["source"] == source)
                 unsupported[pattern].append({"text": row["text"], **origin})
     groups = []
     for pattern, examples in unsupported.items():
@@ -361,7 +376,10 @@ def check(root: Path, season: str) -> list[str]:
             continue
         expected = path.read_text(encoding="utf-8")
         if expected != actual:
-            differences.append(readable_diff(path, expected, actual))
+            if public_ci():
+                differences.append(f"Parser artifact changed: {path.name}. Private diff redacted in CI; run --check locally and review the companion tli-data diff.")
+            else:
+                differences.append(readable_diff(path, expected, actual))
     return differences
 
 
@@ -385,8 +403,9 @@ def main(argv=None) -> int:
                 print("\n\n".join(differences))
                 return 1
             print(f"Parser golden and coverage match for {season}")
-    except (ValueError, OSError) as exc:
-        print(str(exc), file=sys.stderr)
+    except Exception as exc:
+        message = f"Parser golden failed ({type(exc).__name__}); private details redacted in CI. Run locally for details." if public_ci() else str(exc)
+        print(message, file=sys.stderr)
         return 2
     return 0
 
