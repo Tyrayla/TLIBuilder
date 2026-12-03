@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect, useContext, useRef, useLayoutEffect } from 'react'
+import { useWorthCalculation } from '../store/useWorthCalculation'
+import type { WorthRow } from '../utils/worth'
+import { StatPanel } from '../components/StatPanel'
 import { FloatingPortal } from '@floating-ui/react'
 import { useBuildStore } from '../store/buildStore'
 import { useUiPrefs } from '../store/uiPrefsStore'
@@ -541,68 +544,6 @@ function Row({ label, children, labelColor, onClick, expandable, expanded, break
   )
 }
 
-function StatPanel({
-  title,
-  accent,
-  children,
-  defaultCollapsed = false,
-  info,
-}: {
-  title: React.ReactNode
-  accent: string
-  children: React.ReactNode
-  defaultCollapsed?: boolean
-  // Optional explanatory prose (the old grey description/formula text). Surfaced on a CLICK of the title rather
-  // than printed inline — keeps the box uncluttered while the detail stays one click away.
-  info?: string
-}) {
-  // Collapsing is opt-in (Settings → Display). When off, the box is always expanded and shows no +/− control.
-  const collapsible = useUiPrefs(s => s.collapsiblePanels)
-  const [collapsed, setCollapsed] = useState(defaultCollapsed)
-  const tip = useFloatingTooltip({ anchor: 'element', side: 'bottom', trigger: 'click', interactive: true })
-  const showCollapsed = collapsible && collapsed
-  return (
-    // The box had NO background of its own — just an 8%-white hairline — so the body was pixel-identical to
-    // the page behind it and the whole panel read as a floating label rather than a container. It now carries
-    // a real fill one ramp step above the canvas, plus a real border; the accent still owns the left edge.
-    <div style={{
-      background: 'var(--bg-card)',
-      borderLeft: `3px solid ${accent}`,
-      borderRadius: 4, marginBottom: 6, overflow: 'hidden',
-    }}>
-      <div
-        style={{
-          // Uniform header across every box (category is conveyed by the accent left border, not the header
-          // tint) so Channeled / Skill Effects / Skill Damage etc. all read the same. Opaque --bg-inset rather
-          // than the old translucent rgba(86,98,130,0.18): a wash over a transparent parent inherited whatever
-          // was behind it and separated from nothing.
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          padding: '5px 10px', background: 'var(--bg-inset)', userSelect: 'none',
-        }}
-      >
-        <span
-          {...(info ? tip.triggerProps : {})}
-          style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--fg-body)', cursor: info ? 'help' : 'default', outline: info && tip.open ? '1px solid #fff' : undefined, outlineOffset: 3 }}
-        >
-          {title}{info ? <span style={{ color: 'var(--fg-muted)', fontWeight: 400, marginLeft: 5 }}>ⓘ</span> : null}
-        </span>
-        {collapsible && (
-          <span onClick={() => setCollapsed(c => !c)} style={{ color: 'var(--fg-muted)', fontSize: 13, lineHeight: 1, cursor: 'pointer', padding: '0 2px' }}>
-            {collapsed ? '+' : '−'}
-          </span>
-        )}
-      </div>
-      {info && tip.open && (
-        <FloatingPortal>
-          <div className="tooltip" {...tip.floatingProps} style={{ ...(tip.floatingProps as { style?: React.CSSProperties }).style, maxWidth: 320, fontSize: 11, lineHeight: 1.4, padding: '8px 10px', color: 'var(--fg-body)' }}>
-            {info}
-          </div>
-        </FloatingPortal>
-      )}
-      {!showCollapsed && <div style={{ padding: '6px 10px' }}>{children}</div>}
-    </div>
-  )
-}
 
 // ── Skill selector ────────────────────────────────────────────────────────────
 
@@ -3698,7 +3639,63 @@ function IncomingPanel({ incoming, defense }: { incoming: IncomingResult | null;
 
 // ── Root ──────────────────────────────────────────────────────────────────────
 
+function WorthTable({ rows, baseline, upgrades = false }: { rows: WorthRow[]; baseline: number; upgrades?: boolean }) {
+  const cell: React.CSSProperties = { textAlign: 'right', padding: '7px 10px', fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
+  const num = (n: number) => Math.floor(n).toLocaleString()
+  if (!rows.length) return <div style={{ fontSize: 12, color: '#555' }}>No data.</div>
+  return <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', color: 'var(--fg-body)' }}>
+    <thead><tr style={{ color: 'var(--fg-muted)' }}>
+      <th style={{ ...cell, textAlign: 'left' }}>{upgrades ? 'Added modifier' : 'Part removed'}</th>
+      <th style={cell}>{upgrades ? 'DPS with upgrade' : 'DPS without part'}</th>
+      <th style={cell}>{upgrades ? 'DPS gained' : 'DPS contributed'}</th>
+      <th style={cell}>% of current DPS</th><th style={cell}>Multiplier</th>
+      {upgrades && <th style={{ ...cell, textAlign: 'left' }}>Engine status</th>}
+    </tr></thead>
+    <tbody>{rows.map(row => {
+      const extra = [
+        { value: num(baseline), stat: 'Current Full DPS', source: 'Engine', sourceName: 'Current build' },
+        { value: num(row.dps), stat: upgrades ? 'Upgraded Full DPS' : 'Full DPS without part', source: 'Engine', sourceName: row.label },
+      ]
+      const details = (formula: string, children: React.ReactNode) => <Breakdown title={row.label} keys={[]} formula={formula} extra={extra}>{children}</Breakdown>
+      return <tr key={row.id} style={{ borderTop: '1px solid var(--bg-inset)' }}>
+        <td style={{ ...cell, textAlign: 'left', whiteSpace: 'normal', minWidth: 180 }}>
+          <div>{row.label}</div>{!upgrades && <div style={{ color: 'var(--fg-muted)', fontSize: 11, marginTop: 2 }}>{row.category}</div>}
+        </td>
+        <td style={cell}>{details(upgrades ? 'Full DPS with the modifier added' : 'Full DPS with the part removed', num(row.dps))}</td>
+        <td style={{ ...cell, color: row.delta < 0 ? '#e57373' : row.delta > 0 ? '#81c784' : 'var(--fg-muted)' }}>
+          {details(upgrades ? 'Upgraded DPS - Current DPS' : 'Current DPS - DPS without part', `${row.delta > 0 ? '+' : ''}${num(row.delta)}`)}
+        </td>
+        <td style={cell}>{details('DPS difference / Current DPS × 100', row.percent == null ? 'N/A' : `${row.percent.toFixed(2)}%`)}</td>
+        <td style={cell}>{details(upgrades ? 'Upgraded DPS / Current DPS' : 'Current DPS / DPS without part', row.multiplier == null ? 'N/A' : `×${row.multiplier.toFixed(3)}`)}</td>
+        {upgrades && <td style={{ ...cell, textAlign: 'left', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>{row.status}</td>}
+      </tr>
+    })}</tbody>
+  </table></div>
+}
+
+function WorthPanels() {
+  const { result, loading, error, retry, catalogUnavailable } = useWorthCalculation()
+  return <div className="dark-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px' }} aria-busy={loading}>
+    <StatPanel title="Build worth" accent={AMBER} info="Each row removes one part from the current build and recalculates Full DPS against your configured target. Rows overlap and do not add up. Removing a part also removes the effects that depend on it. Multipliers with zero denominator are unavailable. These are engine estimates, with the same modeling limits as Calcs.">
+      {loading && <div role="status" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Calculating build worth after Full DPS updates...</div>}
+      {catalogUnavailable && <div role="alert">The skill catalog is unavailable. Reload the app to calculate Full DPS worth.</div>}
+      {error && <div role="alert" style={{ fontSize: 12 }}>{error} <button onClick={retry}>Retry worth calculation</button></div>}
+      {result && <Row label="Current Full DPS">{fmtNum(result.baseline)}</Row>}
+      <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 6 }}>Follower valuation is unavailable. Followers are not included in the current engine payload.</div>
+    </StatPanel>
+    {result && <>
+      <StatPanel title="What each part is worth" accent={AMBER} info="Ranked by DPS contributed. Non-main skills include their attached supports. Pactspirits include their installed Fates. Talent pages include their selected Core Talents, which also have individual rows. Disabled parts remain listed with their measured contribution.">
+        <WorthTable rows={result.rows.parts} baseline={result.baseline} />
+      </StatPanel>
+      <StatPanel title="Stat weights" accent={SKYBLUE} info="Each row adds exactly the displayed modifier to your custom modifiers. Ranked by the resulting DPS gain, not normalized per point or by affix tier. Zero gain can mean a cap, an irrelevant stat, or an engine limitation. Read status comes from the engine's modifier resolution and stat-consumption report.">
+        <WorthTable rows={result.rows.upgrades} baseline={result.baseline} upgrades />
+      </StatPanel>
+    </>}
+  </div>
+}
+
 export default function PlayerStatsScreen() {
+  const [tab, setTab] = useState<'calcs' | 'worth'>('calcs')
   const computedStats = useBuildStore(s => s.computedStats)
   const statsError = useBuildStore(s => s.statsError)
   const skills = useBuildStore(s => s.skills)
@@ -3906,7 +3903,12 @@ export default function PlayerStatsScreen() {
 
   return (
     <BreakdownCtx.Provider value={{ statMap, gear, sourceLines, treeColors, memoryColors, skillsByName, supportInstances, traitNodeTooltip, selectedSlot, selectedSkillTags: new Set((selectedSkill?.skill_tags ?? []).map(tag => tag.toLowerCase())) }}>
-      <div className="dark-scroll" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, height: '100%', overflowY: 'auto', padding: '16px 20px', boxSizing: 'border-box' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <nav aria-label="Calculation views" style={{ display: 'flex', gap: 8, padding: '10px 20px 0' }}>
+          <button className={`sidebar-nav-btn${tab === 'calcs' ? ' active' : ''}`} onClick={() => setTab('calcs')}>Calculations</button>
+          <button className={`sidebar-nav-btn${tab === 'worth' ? ' active' : ''}`} onClick={() => setTab('worth')}>Build worth</button>
+        </nav>
+        {tab === 'worth' ? <WorthPanels /> : <div className="dark-scroll" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px', boxSizing: 'border-box' }}>
         {statsError && <StatsErrorBanner error={statsError} />}
         {/* Left — skill offense (widest min: must fit the 6-column damage-type table) */}
         <div style={{ flex: '55', minWidth: '500px', display: 'flex', flexDirection: 'column' }}>
@@ -3943,6 +3945,7 @@ export default function PlayerStatsScreen() {
         <div style={{ flex: '23', minWidth: '225px', display: 'flex', flexDirection: 'column' }}>
           <DefensePanels defense={defense} reservation={reservation} recovery={recovery} skillCost={skillCost} />
         </div>
+      </div>}
       </div>
     </BreakdownCtx.Provider>
   )
