@@ -157,7 +157,7 @@ export function deriveWorthRows(baseline: number, variants: WorthVariant[], resu
 }
 
 export function formatWorthDelta(value: number): string {
-  const rounded = Math.round(value)
+  const rounded = Math.sign(value) * Math.round(Math.abs(value))
   const normalized = Object.is(rounded, -0) ? 0 : rounded
   const magnitude = Math.abs(normalized).toLocaleString()
   return normalized < 0 ? `-${magnitude}` : normalized > 0 ? `+${magnitude}` : '0'

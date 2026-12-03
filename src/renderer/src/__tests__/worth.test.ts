@@ -111,5 +111,7 @@ describe('worth results', () => {
     expect(rows.upgrades[0]).toMatchObject({ label: '+10% additional Damage', delta: 0.9000000000000057 })
     expect(formatWorthDelta(-0.4)).toBe('0')
     expect(formatWorthDelta(0.9)).toBe('+1')
+    expect(formatWorthDelta(-0.5)).toBe('-1')
+    expect(formatWorthDelta(0.5)).toBe('+1')
   })
 })
