@@ -32,7 +32,7 @@ The reports measure text resolution. A resolved key can be unused by the engine,
 An inert result means the support mapper explicitly captures the line without a DPS effect.
 Recognized behavioral lines count as resolved, since their effects can change DPS without a plain stat key.
 Support probe errors are pinned with their exception type and message.
-Trait text uses the generic text reader. This report does not verify bespoke trait modules or prove a modifier affects a particular build.
+Trait text uses the generic text reader. Each trait result also records the existing trait coverage probe in `trait_coverage`; that field is separate metadata and does not change the line's text-resolution status or coverage counts. This report does not prove a modifier affects a particular build.
 
 The backend corpus test skips when the private golden directory is absent.
 If the directory exists but a season baseline or report is missing, the test fails.

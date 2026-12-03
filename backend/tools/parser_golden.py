@@ -106,12 +106,13 @@ def collect_corpus(root: Path, season: str) -> tuple[list[dict], list[str]]:
         reading = corpus[text].setdefault(key, {"context": context, "origins": []})
         reading["origins"].append({"source": source, "path": origin})
 
-    def walk(obj, source, mode, path, field="", item_id=None):
+    def walk(obj, source, mode, path, field="", item_id=None, trait_id=None):
         if isinstance(obj, list):
             for i, child in enumerate(obj):
-                walk(child, source, mode, f"{path}/{i}", field, item_id)
+                walk(child, source, mode, f"{path}/{i}", field, item_id, trait_id)
         elif isinstance(obj, dict):
             item_id = obj.get("item_id", item_id)
+            trait_id = obj.get("trait_id", trait_id)
             if source == "belt_blends" and obj.get("talent_type") not in (None, "core"):
                 mode = "node"
             if "raw_text" in obj and ("affix_kind" in obj or field in AFFIX_FIELDS):
@@ -120,7 +121,8 @@ def collect_corpus(root: Path, season: str) -> tuple[list[dict], list[str]]:
                 add(obj["raw_text"], source, "gear", path, affix=affix)
                 return
             if "text" in obj and field in TEXT_FIELDS:
-                add(obj, source, mode, path, **({"item_id": item_id} if mode == "skill" else {}))
+                context = {"item_id": item_id} if mode == "skill" else {"trait_id": trait_id} if mode == "trait" else {}
+                add(obj, source, mode, path, **context)
                 return
             skill_type = obj.get("skill_type", "")
             if mode == "skill" and skill_type:
@@ -150,12 +152,13 @@ def collect_corpus(root: Path, season: str) -> tuple[list[dict], list[str]]:
                                 add(text, source, "skill", f"{path}/progression/{i}/values/{template}", item_id=item_id)
                     continue
                 if isinstance(child, (dict, list)):
-                    walk(child, child_source, child_mode, f"{path}/{key}", key, item_id)
+                    walk(child, child_source, child_mode, f"{path}/{key}", key, item_id, trait_id)
                 elif isinstance(child, str) and (key in TEXT_FIELDS or (key == "description" and source == "followers")):
-                    add(child, child_source, child_mode, f"{path}/{key}",
-                        **({"item_id": item_id} if mode == "skill" else {}))
+                    context = {"item_id": item_id} if child_mode == "skill" else {"trait_id": trait_id} if child_mode == "trait" else {}
+                    add(child, child_source, child_mode, f"{path}/{key}", **context)
         elif isinstance(obj, str) and field in TEXT_FIELDS:
-            add(obj, source, mode, path, **({"item_id": item_id} if mode == "skill" else {}))
+            context = {"item_id": item_id} if mode == "skill" else {"trait_id": trait_id} if mode == "trait" else {}
+            add(obj, source, mode, path, **context)
 
     for path in sorted(folder.glob("*.json")):
         obj = json.loads(path.read_text(encoding="utf-8"))
@@ -271,7 +274,17 @@ def read_line(text: str, context: dict) -> dict:
         keys.update(c["stat_key"] for c in contribs)
         accepted = status["resolved"]
         if mode == "trait":
-            result["limitation"] = "Generic text reading only; bespoke trait behavior requires build context"
+            trait_id = context.get("trait_id")
+            if not trait_id:
+                result["trait_coverage"] = {"status": "unknown", "details": ["Trait id is missing from source data"]}
+            else:
+                try:
+                    from engine.coverage import trait_coverage
+                    coverage, details = trait_coverage(trait_id)
+                    result["trait_coverage"] = {"status": coverage, "details": details}
+                except Exception as exc:
+                    result["trait_coverage"] = {
+                        "status": "error", "error": {"type": type(exc).__name__, "message": str(exc)}}
     from engine.coverage import consumable_universe
     result["stat_keys"] = sorted(keys)
     result["unconsumed_keys"] = sorted(keys - consumable_universe())

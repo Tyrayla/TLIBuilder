@@ -139,6 +139,48 @@ def test_affix_without_kind_is_still_in_the_corpus(tmp_path):
     assert rows[0]["readings"][0]["context"] == {"mode": "gear", "affix": {"affix_kind": "numeric"}}
 
 
+@_PARSER_DATA
+def test_trait_coverage_is_separate_from_text_resolution(tmp_path, monkeypatch):
+    root = make_season(tmp_path, {"_hero_traits.json": {"traits": [{
+        "trait_id": "synthetic_trait", "levels": [{"effects": ["+8% Fire Damage"]}],
+    }]}})
+    rows, _ = golden.collect_corpus(root, "TEST")
+    context = rows[0]["readings"][0]["context"]
+    assert context == {"mode": "trait", "trait_id": "synthetic_trait"}
+
+    import server
+    from engine import coverage
+    monkeypatch.setattr(server, "_resolve_custom_mod", lambda text: (
+        [{"stat_key": "fire_dmg_inc", "value": 8}], {"resolved": True}))
+    monkeypatch.setattr(coverage, "trait_coverage", lambda trait_id: ("partial", ["Unmodeled trait behavior"]))
+    result = golden.read_line("+8% Fire Damage", context)
+    assert result["contributions"] == [{"stat_key": "fire_dmg_inc", "value": 8}]
+    assert result["trait_coverage"] == {"status": "partial", "details": ["Unmodeled trait behavior"]}
+    assert result["status"] == "resolved"
+    assert result["resolved"] is True
+    assert result["reason"] is None
+
+
+@_PARSER_DATA
+def test_trait_coverage_exception_does_not_replace_text_result(monkeypatch):
+    import server
+    from engine import coverage
+    monkeypatch.setattr(server, "_resolve_custom_mod", lambda text: (
+        [{"stat_key": "fire_dmg_inc", "value": 8}], {"resolved": True}))
+    def broken_coverage(trait_id):
+        raise RuntimeError("trait probe failed")
+    monkeypatch.setattr(coverage, "trait_coverage", broken_coverage)
+    result = golden.read_line("+8% Fire Damage", {"mode": "trait", "trait_id": "synthetic_trait"})
+    assert result["status"] == "resolved"
+    assert result["resolved"] is True
+    assert result["trait_coverage"] == {
+        "status": "error", "error": {"type": "RuntimeError", "message": "trait probe failed"}}
+    missing_id = golden.read_line("+8% Fire Damage", {"mode": "trait"})
+    assert missing_id["status"] == "resolved"
+    assert missing_id["trait_coverage"] == {
+        "status": "unknown", "details": ["Trait id is missing from source data"]}
+
+
 def test_support_corpus_retains_scaling_tiers_and_raw_context(tmp_path):
     text = "+8% Fire Damage for the supported skill"
     root = make_season(tmp_path, {"_skills.json": {"skills": [{
