@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Engine & DPS
+- **Cicada Shell now adds Fire, Cold, and Lightning damage from your Max Energy Shield.** Its "Adds Elemental Damage equal to N% of Max Energy Shield to Attacks and Spells" line grants N% of your final Max Energy Shield as flat damage of each element (not split between them), for both Attacks and Spells. Its Energy Shield Charge Speed and Energy Shield Regain penalties now parse as well. The model awaits in-game verification.
+
 ### Bug fixes
 - **SS14 skills now cast at their real speed.** The SS14 data stored 110 skills' cast speed upside down (Chain Lightning cast once every 1.54 s instead of 1.54 times a second). Cast times now match SS13's. Chain Lightning, Ice Lances and Chromatic Shot (0.65 s) deal about 2.4 times the DPS they showed, and skills that take longer than 1 s to cast, such as Earthshatter (1.8 s), are now correspondingly slower. Spirit Magus casts, including Erosion Magus's Withering Payback and World of Thorns, use the corrected times too.
 - **Youga 3's effects panel no longer overlaps the hero memory rail.** The Hero Trait screen keeps the tree at its full height and scrolls the effects below it.
