@@ -1061,49 +1061,76 @@ def engine_stats(req: EngineStatsRequest):
     gear_resolved: list[dict] = []
     gear_mod_statuses: list[dict] = []
     affix_curses: list[dict] = []   # curses inflicted by gear affixes (craft bases / legendaries) → curse resolver
-    # A legendary "[Name] <effect>" affix grants a CORE TALENT; resolve_core_talents (above) already applies
-    # it exactly once. The same raw text also arrives here as an unresolved gear affix (and again on the
-    # 2nd slot of a same-item dual wield, which carries no granted_talents), so skip bracket-named texts
-    # whose talent is granted by ANY gear item. Otherwise the effect is counted twice (True Flame x1.3).
-    # Only names the core-talent resolver FULLY resolved (every effect status resolved) are skipped; a granted
-    # name missing from the catalog, or whose effects the resolver cannot yet model (e.g. Poisoned Relief's
-    # gated line), keeps its gear-text parse so the affix is never silently dropped.
-    _status_names = {_norm_core_name(s.get("name")) for s in core_talent_statuses}
-    _resolved_core_names = {
-        n for n in _status_names
-        if all(s.get("resolved") for s in core_talent_statuses if _norm_core_name(s.get("name")) == n)
-    }
-    _granted_core_names = {
+    # A legendary "[Name] <effect>" affix grants a core talent. The raw text also arrives as an unresolved
+    # gear affix, so remove effect lines already applied by the core-talent resolver before parsing its remainder.
+    _core_effect_statuses: dict[str, list[dict]] = {}
+    for status in core_talent_statuses:
+        name = _norm_core_name(status.get("name"))
+        if name and status.get("text"):
+            _core_effect_statuses.setdefault(name, []).append(status)
+    _all_granted_core_names = {
         _norm_core_name(n) for g in req.gear if isinstance(g, dict) for n in (g.get("granted_talents") or [])
-    } & _resolved_core_names
-    # A compound legendary affix ("[True Flame] ... Fire Hit Damage +100 % Skill Area") carries ordinary mods
-    # AFTER the talent's own effect. Only the talent part is covered by the core-talent resolver, so keep the
-    # companion remainder and apply it once (a same-item dual-wield copy re-emits the same text: dedup it).
-    from engine.core_talent_resolver import core_talent_effects, companion_text
-    _core_catalog = core_talent_effects(season_trees, belt_blends_data) if _granted_core_names else {}
-    _companions_seen: set[tuple[str, str, str]] = set()
+    }
+    # A compound legendary affix can append ordinary mods after the talent effect. Keep those mods, and
+    # collapse only the explicit same-item array-slot copy.
+    from engine.core_talent_resolver import companion_text_parts
+    _companions_seen: set[tuple[str, str]] = set()
+    _unresolved_core_effects_seen: set[tuple[str, str]] = set()
+    _unresolved_grants_seen: set[str] = set()
+
+    def _keep_unresolved_grant_once(name: str, raw_text: str) -> list[str]:
+        """Surface an unmatchable talent affix once; its talent/companion boundary is unknown."""
+        if name in _unresolved_grants_seen:
+            return []
+        _unresolved_grants_seen.add(name)
+        gear_mod_statuses.append({
+            "text": raw_text,
+            "resolved": False,
+            "stat_display": "Core talent text could not be matched to the current catalog; retained once because core talents do not stack.",
+        })
+        return []
 
     def _gear_texts_minus_core(gi: dict) -> list[str]:
         kept: list[str] = []
         for t in gi.get("unresolved_texts") or []:
             name = _bracket_core_name(t)
-            if name not in _granted_core_names:
+            if name not in _all_granted_core_names:
                 kept.append(t)
                 continue
-            rest = companion_text(t, _core_catalog.get(name))
+            statuses = _core_effect_statuses.get(name, [])
+            if not statuses:
+                # Without the canonical effect text, we cannot safely separate a core talent
+                # from appended mods. Retain the raw body once and surface the ambiguity.
+                kept.extend(_keep_unresolved_grant_once(name, t))
+                continue
+            rest, matched_effects = companion_text_parts(t, [s.get("text") or "" for s in statuses])
+            if rest is None:
+                # The current catalog does not match this line's wording, so retain it once
+                # rather than guessing which clause is the talent and which clauses may stack.
+                kept.extend(_keep_unresolved_grant_once(name, t))
+                continue
+            matched = {_norm_core_name(effect) for effect in matched_effects}
+            for status in statuses:
+                effect = status.get("text") or ""
+                if status.get("resolved") or _norm_core_name(effect) not in matched:
+                    continue
+                key = (name, _norm_core_name(effect))
+                if key not in _unresolved_core_effects_seen:
+                    _unresolved_core_effects_seen.add(key)
+                    kept.append(effect)
             if not rest:
-                continue   # only the talent (or not separable): the core-talent resolver owns it
-            # Dedup only the re-emitted same-item copy (same item_name); unnamed items are never merged.
-            item_name = str(gi.get("item_name") or "")
-            key = (item_name, name, _norm_core_name(rest))
-            if not item_name or key not in _companions_seen:
-                _companions_seen.add(key)
+                continue   # no companion mods remain after accounting for known talent effects
+            # Only a second array-slot emission from the same item may be collapsed. Item names are not unique.
+            key = (name, _norm_core_name(rest))
+            if not gi.get("same_item_slot_copy") or key not in _companions_seen:
+                if not gi.get("same_item_slot_copy"):
+                    _companions_seen.add(key)
                 kept.append(rest)
         return kept
 
     for gi in req.gear:
         texts = gi.get("unresolved_texts") or []
-        if texts and _granted_core_names:
+        if texts and _all_granted_core_names:
             texts = _gear_texts_minus_core(gi)
             if texts != (gi.get("unresolved_texts") or []):
                 gi = {**gi, "unresolved_texts": texts}

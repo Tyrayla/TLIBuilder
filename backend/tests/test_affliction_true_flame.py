@@ -381,7 +381,7 @@ def test_mindflame_compound_affix_applies_true_flame_once_and_skill_area_once():
 
 def test_mindflame_skill_area_not_repeated_on_dual_wield_second_slot():
     second_slot_copy = {"contributions": [], "item_name": "Magnus' Mindflame",
-                        "unresolved_texts": [_TF_RAW + " +100 % Skill Area"]}
+                        "unresolved_texts": [_TF_RAW + " +100 % Skill Area"], "same_item_slot_copy": True}
     r = _tf_response([_mindflame_amulet(slot="weapon1"), second_slot_copy])
     assert r["stats"]["affliction_dot_to_fire_hit"]["total"] == pytest.approx(0.65)
     assert r["stats"]["skill_area_inc"]["total"] == pytest.approx(1.0)
@@ -411,12 +411,22 @@ def test_unnamed_items_with_identical_companion_are_not_deduped():
     assert r["stats"]["affliction_dot_to_fire_hit"]["total"] == pytest.approx(0.65)
 
 
+def test_distinct_same_named_items_keep_both_companion_affixes():
+    a = {"contributions": [], "item_name": "Mindflame", "slot": "ring1",
+         "granted_talents": ["True Flame"],
+         "unresolved_texts": [_TF_RAW + " +100 % Skill Area"]}
+    b = {"contributions": [], "item_name": "Mindflame", "slot": "ring2",
+         "unresolved_texts": [_TF_RAW + " +100 % Skill Area"]}
+    r = _tf_response([a, b])
+    assert r["stats"]["skill_area_inc"]["total"] == pytest.approx(2.0)
+
+
 def test_companion_text_unit():
     from engine.core_talent_resolver import companion_text
     eff = ["A foo , 5 % bar (Max Active Divinity: 1)", "Baz qux."]
     assert companion_text("[T] A foo, 5% bar Baz qux. +10 % Skill Area", eff) == "+10 % Skill Area"
     assert companion_text("[T] A foo, 5% bar Baz qux.", eff) == ""
-    assert companion_text("[T] A foo, 5% bar +10 % Skill Area", eff) is None   # second effect absent
+    assert companion_text("[T] A foo, 5% bar +10 % Skill Area", eff) == "+10 % Skill Area"  # keep unmatched clauses
     assert companion_text("[T] anything", []) is None
 
 
@@ -430,9 +440,54 @@ def test_bracket_text_with_unknown_talent_name_is_still_parsed():
 
 def test_same_item_dual_wield_does_not_repeat_true_flame():
     # buildGearPayload re-emits the unresolved texts (without granted_talents) for the 2nd weapon slot.
-    second_slot_copy = {"contributions": [], "item_name": "Mindflame", "unresolved_texts": [_TF_RAW]}
+    second_slot_copy = {"contributions": [], "item_name": "Mindflame", "unresolved_texts": [_TF_RAW],
+                        "same_item_slot_copy": True}
     r = _tf_response([_legendary(slot="weapon1"), second_slot_copy])
     assert r["stats"]["affliction_dot_to_fire_hit"]["total"] == pytest.approx(0.65)
+
+
+def test_unmatched_core_talent_text_is_retained_once_and_warned():
+    item = {"contributions": [], "item_name": "Mindflame", "slot": "helmet",
+            "granted_talents": ["True Flame"],
+            "unresolved_texts": ["[True Flame] changed catalog wording +10 % Skill Area"]}
+    r = _tf_response([item])
+    assert "skill_area_inc" not in r["stats"]
+    assert any(not status["resolved"] and "could not be matched" in status.get("stat_display", "")
+               for status in r["gear_mod_statuses"])
+
+
+def test_unresolved_core_grant_is_not_repeated_in_same_item_copy():
+    first = {"contributions": [], "item_name": "Unknown grant item", "slot": "weapon1",
+             "granted_talents": ["Unknown Grant"],
+             "unresolved_texts": ["[Unknown Grant] +10 % Skill Area"]}
+    second = {"contributions": [], "item_name": "Unknown grant item", "slot": "weapon2",
+              "unresolved_texts": ["[Unknown Grant] +10 % Skill Area"], "same_item_slot_copy": True}
+    r = _tf_response([first, second])
+    assert "skill_area_inc" not in r["stats"]
+    assert sum(not status["resolved"] and "could not be matched" in status.get("stat_display", "")
+               for status in r["gear_mod_statuses"]) == 1
+
+
+def test_unresolved_core_grant_does_not_stack_across_distinct_items():
+    first = {"contributions": [], "item_name": "Unknown grant one", "slot": "helmet",
+             "granted_talents": ["Unknown Grant"],
+             "unresolved_texts": ["[Unknown Grant] unmodeled talent effect +10 % Skill Area"]}
+    second = {"contributions": [], "item_name": "Unknown grant two", "slot": "ring1",
+              "granted_talents": ["Unknown Grant"],
+              "unresolved_texts": ["[Unknown Grant] unmodeled talent effect +10 % Skill Area"]}
+    r = _tf_response([first, second])
+    assert "skill_area_inc" not in r["stats"]
+    assert sum(not status["resolved"] and "could not be matched" in status.get("stat_display", "")
+               for status in r["gear_mod_statuses"]) == 1
+
+
+def test_catalogued_compound_core_talent_is_not_repeated_across_gear_items():
+    item = {"contributions": [], "item_name": "Poisoned Relief item", "slot": "helmet",
+            "granted_talents": ["Poisoned Relief"],
+            "unresolved_texts": ["[Poisoned Relief] +25 % Injury Buffer -15 % additional damage taken at Low Life"]}
+    r = _tf_response([item, {**item, "item_name": "Second Poisoned Relief", "slot": "ring1"}])
+    # The owner confirmed core talents do not stack, even when two items grant the same talent.
+    assert sum(status["name"] == "Poisoned Relief" for status in r["core_talent_statuses"]) == 1
 
 
 def test_true_flame_is_a_core_talent_and_never_stacks_across_sources():

@@ -2,10 +2,42 @@
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-11-03
+
+### UE_game.log import
+- **Import an editable build from UE_game.log.** Builder imports gear, skills and supports, allocated talents, Hero Traits, Hero Memories, pact spirits, divinity slates, and Ethereal Prisms when the log and current data provide enough detail. Import warnings call out selections that need review.
+- **Import Hero Memory affixes across the current catalog.** The SS14 crosswalk maps all 1,257 legacy memory IDs and accounts for every current base-stat and affix family. When a mapping has no exact tier, Builder infers it from the logged roll and leaves ambiguous rolls unmatched. Two fixed-affix families have no IDs in the available legacy crosswalk.
+- **Combine log captures for the same character.** Builder fills gaps from partial captures without restoring stale data over a newer complete capture.
+- **Import Nether King's Divinity variants and talents from logs.** Judgment, Contamination, and Banishment keep their distinct footprints, mod pools, and locally served icons. Builder matches logged talents against the available trees and warns when it cannot confirm a variant or placement.
+
+### Improvements
+- **Open talent trees without waiting through the loading spinner again.** Builder caches trees and loads them in the background when you open a build.
+- **Search Config conditions.** Find conditions by name, group, or key, including conditions gated by their source.
+- **Keep web builds available after a refresh.** Builder restores editing sessions and loads reference data as you need it, so shared builds open sooner.
+- **Keep unsaved edits while imported gear finishes resolving.** Builder now completes affix lookups after the initial load without replacing your changes.
+
+### Damage calculations
+- **Avoid duplicate stats from core talents on gear.** Builder counts the talent once, keeps the item's other bonuses, and avoids repeating those bonuses when the same weapon fills both slots.
+
+## [0.6.13] - 2026-10-19
+
+### Season data
+- **Craft affix pools are complete again for all 38 equipment bases.** Since the Season 14 import, the Craft screen showed only part of each base's prefix and suffix pools (for example, One-Handed Sword listed 36 prefixes and 21 suffixes instead of 133 and 127). Every base now lists its full pools.
+
 ### Bug fixes
 - **SS14 skills now cast at their real speed.** The SS14 data stored 110 skills' cast speed upside down (Chain Lightning cast once every 1.54 s instead of 1.54 times a second). Cast times now match SS13's. Chain Lightning, Ice Lances and Chromatic Shot (0.65 s) deal about 2.4 times the DPS they showed, and skills that take longer than 1 s to cast, such as Earthshatter (1.8 s), are now correspondingly slower. Spirit Magus casts, including Erosion Magus's Withering Payback and World of Thorns, use the corrected times too.
 - **Youga 3's effects panel no longer overlaps the hero memory rail.** The Hero Trait screen keeps the tree at its full height and scrolls the effects below it.
-- **Talent trees now open without a loading spinner.** Your build's trees load in the background as soon as you open the build, and a tree you have opened stays loaded.
+
+## [0.6.12] - 2026-10-16
+
+### Season data
+- **Season 14 data now includes imported craft affixes, glossary entries, hero-trait ranks and effects, talent variants and connections, and season-specific records.**
+
+### Hero traits
+- **Youga's The Ultimate One tree now reads rank effects from season data.** Its node positions and connections remain hand-authored.
+
+### Bug fixes
+- **Fixed Spell Burst calculation convergence, Max Active Divinity parsing, SS14 support-level scaling, and rank alignment for hero-trait root effects.**
 
 ## [0.6.11] - 2026-10-11
 
