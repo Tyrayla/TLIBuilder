@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-24
+
+### Bug fixes
+- **SS14 skills now use the correct cast times.** Skills and Spirit Magi no longer treat casts per second as seconds per cast.
+
 ## [0.6.14] - 2026-11-03
 
 ### UE_game.log import
